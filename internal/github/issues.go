@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,16 +33,16 @@ func (i *Issue) IsOpen() bool { return i.State == "open" }
 // IssueComment represents a comment on a GitHub issue.
 type IssueComment struct {
 	ID        int64
+	NodeID    string // ID in the GraphQL API
 	User      string
 	Body      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Edited reports whether the text changed after it was posted. Anyone with
+	// write access can edit other people's comments, so edited text proves
+	// nothing about its author. Only CheckEdits fills it in.
+	Edited bool
 }
-
-// Edited reports whether the comment changed after it was posted. Anyone with
-// write access can edit other people's comments, so edited text proves nothing
-// about its author.
-func (c IssueComment) Edited() bool { return !c.UpdatedAt.Equal(c.CreatedAt) }
 
 // CreateIssueOptions contains options for creating an issue.
 type CreateIssueOptions struct {
@@ -133,6 +134,53 @@ func (c *Client) ListComments(ctx context.Context, number int) ([]IssueComment, 
 	}
 }
 
+// maxNodes is GitHub's limit on the nodes looked up in one GraphQL query.
+const maxNodes = 100
+
+// CheckEdits fills in which comments were edited. The REST API can't tell: its
+// timestamps have a resolution of a second, so an edit in the second a comment
+// was posted leaves no trace there. A comment whose history can't be read is an
+// error, never a comment that was not edited.
+func (c *Client) CheckEdits(ctx context.Context, comments []IssueComment) error {
+	for batch := range slices.Chunk(comments, maxNodes) {
+		if err := c.checkEdits(ctx, batch); err != nil {
+			return fmt.Errorf("could not check whether comments were edited: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) checkEdits(ctx context.Context, comments []IssueComment) error {
+	ids := make([]string, len(comments))
+	for i := range comments {
+		if ids[i] = comments[i].NodeID; ids[i] == "" {
+			return fmt.Errorf("comment %d has no node ID", comments[i].ID)
+		}
+	}
+	var data struct {
+		Nodes []*struct {
+			ID                  string     `json:"id"`
+			LastEditedAt        *time.Time `json:"lastEditedAt"`
+			IncludesCreatedEdit *bool      `json:"includesCreatedEdit"`
+		} `json:"nodes"`
+	}
+	const query = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id lastEditedAt includesCreatedEdit } } }`
+	if err := c.graphQL(ctx, query, map[string]any{"ids": ids}, &data); err != nil {
+		return err
+	}
+	if len(data.Nodes) != len(comments) {
+		return fmt.Errorf("asked for %d comments, got %d", len(comments), len(data.Nodes))
+	}
+	for i, node := range data.Nodes {
+		if node == nil || node.ID != ids[i] || node.IncludesCreatedEdit == nil {
+			return fmt.Errorf("no history for comment %d; it may have just been deleted", comments[i].ID)
+		}
+		comments[i].Edited = node.LastEditedAt != nil || *node.IncludesCreatedEdit ||
+			!comments[i].UpdatedAt.Equal(comments[i].CreatedAt)
+	}
+	return nil
+}
+
 // AddReaction adds a reaction to an issue comment.
 func (c *Client) AddReaction(ctx context.Context, commentID int64, reaction string) error {
 	if _, _, err := c.client.Reactions.CreateIssueCommentReaction(ctx, c.owner, c.repo, commentID, reaction); err != nil {
@@ -144,6 +192,7 @@ func (c *Client) AddReaction(ctx context.Context, commentID int64, reaction stri
 func commentFromGitHub(c *github.IssueComment) IssueComment {
 	return IssueComment{
 		ID:        c.GetID(),
+		NodeID:    c.GetNodeID(),
 		User:      c.GetUser().GetLogin(),
 		Body:      c.GetBody(),
 		CreatedAt: c.GetCreatedAt().Time,

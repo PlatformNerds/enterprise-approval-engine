@@ -38,11 +38,15 @@ func (h *Handler) votes(ctx context.Context, r *request) (*approval.Request, err
 		if err != nil {
 			return err
 		}
-		for _, c := range comments {
+		comments = slices.DeleteFunc(comments, func(c github.IssueComment) bool {
 			vote := parser.Parse(c.Body)
-			if vote.IsDenial || (vote.IsApproval && approvals && c.ID > r.state.AfterComment) {
-				req.Comments = append(req.Comments, toComment(c))
-			}
+			return !vote.IsDenial && (!vote.IsApproval || !approvals || c.ID <= r.state.AfterComment)
+		})
+		if err := h.client.CheckEdits(ctx, comments); err != nil {
+			return err
+		}
+		for _, c := range comments {
+			req.Comments = append(req.Comments, toComment(c))
 		}
 		return nil
 	}
@@ -80,7 +84,7 @@ func (h *Handler) votes(ctx context.Context, r *request) (*approval.Request, err
 }
 
 func toComment(c github.IssueComment) approval.Comment {
-	return approval.Comment{ID: c.ID, User: c.User, Body: c.Body, Edited: c.Edited(), CreatedAt: c.CreatedAt}
+	return approval.Comment{ID: c.ID, User: c.User, Body: c.Body, Edited: c.Edited, CreatedAt: c.CreatedAt}
 }
 
 // evaluate decides where a pending request stands.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,13 +32,13 @@ func respond(w http.ResponseWriter, status int, v any) {
 }
 
 func TestClientHost(t *testing.T) {
-	for name, tc := range map[string]struct{ server, api, want string }{
-		"unset":                 {"", "", "https://api.github.com/"},
-		"public":                {"https://github.com", "https://api.github.com", "https://api.github.com/"},
-		"ghes named github.*":   {"https://github.company.com", "https://github.company.com/api/v3", "https://github.company.com/api/v3/"},
-		"ghes without api url":  {"https://github.company.com", "", "https://github.company.com/api/v3/"},
-		"ghes suffix lookalike": {"https://notgithub.com", "", "https://notgithub.com/api/v3/"},
-		"data residency":        {"https://acme.ghe.com", "https://api.acme.ghe.com", "https://api.acme.ghe.com/"},
+	for name, tc := range map[string]struct{ server, api, want, graphql string }{
+		"unset":                 {"", "", "https://api.github.com/", "https://api.github.com/graphql"},
+		"public":                {"https://github.com", "https://api.github.com", "https://api.github.com/", "https://api.github.com/graphql"},
+		"ghes named github.*":   {"https://github.company.com", "https://github.company.com/api/v3", "https://github.company.com/api/v3/", "https://github.company.com/api/graphql"},
+		"ghes without api url":  {"https://github.company.com", "", "https://github.company.com/api/v3/", "https://github.company.com/api/graphql"},
+		"ghes suffix lookalike": {"https://notgithub.com", "", "https://notgithub.com/api/v3/", "https://notgithub.com/api/graphql"},
+		"data residency":        {"https://acme.ghe.com", "https://api.acme.ghe.com", "https://api.acme.ghe.com/", "https://api.acme.ghe.com/graphql"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GITHUB_SERVER_URL", tc.server)
@@ -45,6 +46,7 @@ func TestClientHost(t *testing.T) {
 			c, err := NewClientWithToken("x", "o", "r")
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, c.BaseURL())
+			assert.Equal(t, tc.graphql, c.graphQLURL())
 		})
 	}
 }
@@ -66,6 +68,58 @@ func TestNewClient_InputTokenWins(t *testing.T) {
 	_, err = c.GetIssue(context.Background(), 1)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer explicit", auth)
+}
+
+func TestCheckEdits(t *testing.T) {
+	at := time.Now()
+	for name, tc := range map[string]struct {
+		answer string
+		edited bool
+		err    string
+	}{
+		"untouched":           {`{"data":{"nodes":[{"id":"a","lastEditedAt":null,"includesCreatedEdit":false}]}}`, false, ""},
+		"edited":              {`{"data":{"nodes":[{"id":"a","lastEditedAt":"2026-01-02T03:04:05Z","includesCreatedEdit":false}]}}`, true, ""},
+		"creation was edited": {`{"data":{"nodes":[{"id":"a","lastEditedAt":null,"includesCreatedEdit":true}]}}`, true, ""},
+		"error":               {`{"data":{"nodes":[{"id":"a","lastEditedAt":null,"includesCreatedEdit":false}]},"errors":[{"message":"no access"}]}`, false, "no access"},
+		"gone":                {`{"data":{"nodes":[null]}}`, false, "no history"},
+		"not a comment":       {`{"data":{"nodes":[{}]}}`, false, "no history"},
+		"other comment":       {`{"data":{"nodes":[{"id":"b","includesCreatedEdit":false}]}}`, false, "no history"},
+		"unknown field":       {`{"data":{"nodes":[{"id":"a"}]}}`, false, "no history"},
+		"nothing":             {`{}`, false, "got 0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/graphql", r.URL.Path)
+				_, _ = w.Write([]byte(tc.answer))
+			}))
+			defer srv.Close()
+			t.Setenv("GITHUB_SERVER_URL", srv.URL)
+			t.Setenv("GITHUB_API_URL", srv.URL+"/api/v3")
+			c, err := NewClientWithToken("x", "o", "r")
+			require.NoError(t, err)
+			comments := []IssueComment{{ID: 1, NodeID: "a", CreatedAt: at, UpdatedAt: at}}
+			err = c.CheckEdits(context.Background(), comments)
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.edited, comments[0].Edited)
+		})
+	}
+	later := `{"data":{"nodes":[{"id":"a","lastEditedAt":null,"includesCreatedEdit":false}]}}`
+	c := testClient(t, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(later)) }))
+	defer srv.Close()
+	t.Setenv("GITHUB_SERVER_URL", srv.URL)
+	t.Setenv("GITHUB_API_URL", srv.URL+"/api/v3")
+	moved, err := NewClientWithToken("x", "o", "r")
+	require.NoError(t, err)
+	comments := []IssueComment{{ID: 1, NodeID: "a", CreatedAt: at, UpdatedAt: at.Add(time.Second)}}
+	require.NoError(t, moved.CheckEdits(context.Background(), comments))
+	assert.True(t, comments[0].Edited, "timestamps that differ are still a sign of an edit")
+
+	require.ErrorContains(t, c.CheckEdits(context.Background(), []IssueComment{{ID: 1}}), "node ID")
 }
 
 func TestIsNotFound_Wrapped(t *testing.T) {
@@ -130,7 +184,7 @@ func TestTagCommit_PeelsAnnotatedTags(t *testing.T) {
 	assert.Empty(t, sha)
 }
 
-func TestListComments_PaginatesAndDetectsEdits(t *testing.T) {
+func TestListComments_Paginates(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("page") != "2" {
 			w.Header().Set("Link", `<http://`+r.Host+`/api/v3/repos/owner/repo/issues/1/comments?page=2>; rel="next"`)
@@ -142,8 +196,6 @@ func TestListComments_PaginatesAndDetectsEdits(t *testing.T) {
 	got, err := c.ListComments(context.Background(), 1)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.False(t, got[0].Edited())
-	assert.True(t, got[1].Edited())
 }
 
 func TestGetParentIssue(t *testing.T) {

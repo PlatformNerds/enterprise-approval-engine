@@ -1,11 +1,12 @@
-// Package fakegithub is an in-memory stand-in for the parts of the GitHub REST
-// API the action uses. It exists for tests only.
+// Package fakegithub is an in-memory stand-in for the parts of the GitHub API
+// the action uses. It exists for tests only.
 package fakegithub
 
 import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -26,6 +27,7 @@ type Comment struct {
 	ID               int64
 	User, Body       string
 	Created, Updated time.Time
+	LastEdited       *time.Time // Only visible through GraphQL
 }
 
 // Issue is an issue with its comments.
@@ -60,6 +62,8 @@ type Server struct {
 	// Fail maps "METHOD path-fragment" to the status such requests get.
 	Fail map[string]int
 	Log  []string // "METHOD path"
+	// PageSize caps the entries per page. GitHub's own limit is 100.
+	PageSize int
 
 	nextID     int64
 	tagObjects map[string]string
@@ -80,7 +84,7 @@ func New() *Server {
 		Issues: map[int]*Issue{}, Tags: map[string]string{}, Branches: map[string]string{"main": HeadSHA},
 		Teams: map[string][]string{}, Files: map[string]map[string]string{}, Waiting: map[int64][]string{},
 		Reactions: map[int64][]string{}, Pulls: map[int]map[string]any{}, Milestone: map[string]string{},
-		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, tagObjects: map[string]string{}, nextID: 1000,
+		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, PageSize: 100, tagObjects: map[string]string{}, nextID: 1000,
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
@@ -102,17 +106,31 @@ func (s *Server) addComment(issue int, user, body string) *Comment {
 	return c
 }
 
-// EditComment changes a comment's text.
-func (s *Server) EditComment(id int64, body string) {
+// EditComment changes a comment's text a minute after it was posted.
+func (s *Server) EditComment(id int64, body string) { s.editComment(id, body, time.Minute) }
+
+// EditCommentAtOnce changes a comment's text in the second it was posted, which
+// leaves the timestamps of the REST API as they were.
+func (s *Server) EditCommentAtOnce(id int64, body string) { s.editComment(id, body, 0) }
+
+func (s *Server) editComment(id int64, body string, after time.Duration) {
 	s.Lock()
 	defer s.Unlock()
+	if c := s.findComment(id); c != nil {
+		at := c.Created.Add(after)
+		c.Body, c.Updated, c.LastEdited = body, at, &at
+	}
+}
+
+func (s *Server) findComment(id int64) *Comment {
 	for _, i := range s.Issues {
 		for _, c := range i.Comments {
 			if c.ID == id {
-				c.Body, c.Updated = body, c.Created.Add(time.Minute)
+				return c
 			}
 		}
 	}
+	return nil
 }
 
 // SetState opens or closes an issue as a user.
@@ -185,8 +203,52 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var in map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&in)
+	if path == "/api/graphql" {
+		reply(w, 200, s.graphql(in))
+		return
+	}
 	status, out := s.route(r, path, in)
+	if list, ok := out.([]obj); ok && r.Method == http.MethodGet {
+		out = s.page(w, r, list)
+	}
 	reply(w, status, out)
+}
+
+// page returns one page of a list, and a Link header if there are more.
+func (s *Server) page(w http.ResponseWriter, r *http.Request, list []obj) []obj {
+	q := r.URL.Query()
+	size, page := 30, 1
+	if n, err := strconv.Atoi(q.Get("per_page")); err == nil {
+		size = n
+	}
+	if n, err := strconv.Atoi(q.Get("page")); err == nil {
+		page = max(n, 1)
+	}
+	size = min(size, s.PageSize)
+	start, end := min((page-1)*size, len(list)), min(page*size, len(list))
+	if end < len(list) {
+		q.Set("page", strconv.Itoa(page+1))
+		next := *r.URL
+		next.RawQuery = q.Encode()
+		w.Header().Set("Link", fmt.Sprintf(`<%s%s>; rel="next"`, s.URL, next.String()))
+	}
+	return list[start:end]
+}
+
+// graphql answers the one query the action makes: the edit history of comments.
+func (s *Server) graphql(in obj) obj {
+	vars, _ := in["variables"].(map[string]any)
+	nodes := []any{}
+	for _, id := range strs(vars, "ids") {
+		n, _ := strconv.ParseInt(strings.TrimPrefix(id, "IC_"), 10, 64)
+		c := s.findComment(n)
+		if c == nil {
+			nodes = append(nodes, nil)
+			continue
+		}
+		nodes = append(nodes, obj{"id": id, "lastEditedAt": c.LastEdited, "includesCreatedEdit": c.LastEdited != nil})
+	}
+	return obj{"data": obj{"nodes": nodes}}
 }
 
 func reply(w http.ResponseWriter, status int, v any) {
@@ -259,7 +321,7 @@ func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
 		return s.actions(r, rest[1:], in)
 	case "tags":
 		out := []obj{}
-		for name := range s.Tags {
+		for _, name := range slices.Sorted(maps.Keys(s.Tags)) { // Not semver order, like GitHub
 			out = append(out, obj{"name": name})
 		}
 		return 200, out
@@ -323,7 +385,7 @@ func (s *Server) issue(i *Issue) obj {
 }
 
 func comment(c *Comment) obj {
-	return obj{"id": c.ID, "body": c.Body, "user": user(c.User), "created_at": c.Created, "updated_at": c.Updated}
+	return obj{"id": c.ID, "node_id": fmt.Sprintf("IC_%d", c.ID), "body": c.Body, "user": user(c.User), "created_at": c.Created, "updated_at": c.Updated}
 }
 
 func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {

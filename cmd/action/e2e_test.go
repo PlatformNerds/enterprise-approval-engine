@@ -472,6 +472,46 @@ func TestH4_EditedCommentsAreNotApprovals(t *testing.T) {
 	assert.Zero(t, w.gh.TagCount())
 }
 
+func TestReview1_EditsInTheSameSecondAreSeen(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	id := w.gh.AddComment(n, "alice", "is staging green?")
+	w.gh.EditCommentAtOnce(id, "/approve")
+	out, err := w.handle(n, id, "alice", "is staging green?")
+	require.NoError(t, err)
+	assert.Equal(t, "ignored", out["status"])
+	assert.Equal(t, "ignored", w.vote(n, "stranger", "approve")["status"])
+	assert.Equal(t, "denied", w.vote(n, "bob", "deny")["status"], "the forged approval does not count for others either")
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestReview1_UnknownEditHistoryFailsClosed(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	id := w.gh.AddComment(n, "alice", "approve")
+	w.gh.Fail["POST graphql"] = 403
+	_, err := w.handle(n, id, "alice", "approve")
+	require.ErrorContains(t, err, "edited")
+	_, err = w.check(n)
+	require.Error(t, err)
+	delete(w.gh.Fail, "POST graphql")
+	out, err := w.handle(n, id, "alice", "approve")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+}
+
+func TestReview_VotesBeyondTheFirstPageCount(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice, bob, dave, 'team:big']}}\nworkflows: {w: {require: [{policy: p}], on_approved: {tagging: {start_version: v1.0.0, auto_increment: patch}}}}\n")
+	w.gh.PageSize = 2
+	w.gh.Teams["acme/big"] = []string{"u1", "u2", "u3"}
+	w.gh.Tags = map[string]string{"v1.0.1": requestedSHA, "v1.0.2": requestedSHA, "v1.0.3": requestedSHA}
+	n := w.request()
+	for _, user := range []string{"alice", "bob", "dave", "u1", "u2"} {
+		assert.Equal(t, "pending", w.vote(n, user, "approve")["status"], user)
+	}
+	assert.Equal(t, "v1.0.4", w.vote(n, "u3", "approve")["tag"])
+}
+
 func TestH5_CheckFollowsThePipeline(t *testing.T) {
 	w := newWorld(t, threeStages)
 	n := w.request("version=v1.0.0")

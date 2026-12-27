@@ -52,7 +52,10 @@ func (h *Handler) ProcessComment(ctx context.Context, input ProcessCommentInput)
 	if !vote.IsVote() {
 		return ignored(r, "The comment is not a vote."), nil
 	}
-	if comment.Edited() {
+	if err := h.client.CheckEdits(ctx, comments[i:i+1]); err != nil {
+		return nil, err
+	}
+	if comments[i].Edited {
 		h.react(ctx, r, comment.ID, "confused")
 		return ignored(r, "The comment was edited; post a new one to vote."), nil
 	}
