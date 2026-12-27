@@ -276,6 +276,11 @@
           "minimum": 0,
           "maximum": 0
         },
+        "allow_bot_requestor": {
+          "type": "boolean",
+          "description": "Accept requests from runs started by an app, GITHUB_TOKEN or a schedule. Whoever is behind them can then approve their own request.",
+          "default": false
+        },
         "required_evidence": {
           "type": "array",
           "description": "Names of evidence that every request must attach",

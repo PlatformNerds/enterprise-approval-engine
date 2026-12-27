@@ -133,6 +133,10 @@ type Workflow struct {
 	// RequiredEvidence names evidence that every request must attach.
 	RequiredEvidence []string `yaml:"required_evidence,omitempty"`
 
+	// AllowBotRequestor accepts requests from runs that no person started. The
+	// person behind such a run is unknown, so they could approve it themselves.
+	AllowBotRequestor bool `yaml:"allow_bot_requestor,omitempty"`
+
 	// Require lists approval paths (OR logic). Not used by pipelines, whose
 	// stages each have their own policy.
 	Require []Requirement `yaml:"require,omitempty"`

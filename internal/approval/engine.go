@@ -36,11 +36,11 @@ func NewEngine(parser *Parser, allowSelfApproval bool, teamResolver TeamResolver
 func (e *Engine) Evaluate(req *Request) (*ApprovalResult, error) {
 	result := &ApprovalResult{Status: StatusPending}
 
-	var approvals []string
+	var approvals []Person
 	for _, c := range req.Comments {
 		switch parsed := e.parser.Parse(c.Body); {
 		case parsed.IsDenial:
-			eligible, err := e.CanDeny(req, c.User)
+			eligible, err := e.CanDeny(req, c.Author())
 			if err != nil {
 				return nil, err
 			}
@@ -50,7 +50,7 @@ func (e *Engine) Evaluate(req *Request) (*ApprovalResult, error) {
 				result.Denial = &Vote{User: c.User, CommentID: c.ID, Timestamp: c.CreatedAt, Comment: c.Body}
 			}
 		case parsed.IsApproval && !c.Edited:
-			approvals = append(approvals, c.User)
+			approvals = append(approvals, c.Author())
 		}
 	}
 
@@ -70,17 +70,17 @@ func (e *Engine) Evaluate(req *Request) (*ApprovalResult, error) {
 }
 
 // CanApprove reports whether a user's approval counts towards any requirement.
-func (e *Engine) CanApprove(req *Request, user string) (bool, error) {
-	if !e.allowSelfApproval && containsUser(req.Requestors, user) {
+func (e *Engine) CanApprove(req *Request, user Person) (bool, error) {
+	if !e.allowSelfApproval && slices.ContainsFunc(req.Requestors, user.Is) {
 		return false, nil
 	}
-	return e.isApprover(req.Config, req.Require, user)
+	return e.isApprover(req.Config, req.Require, user.Login)
 }
 
 // CanDeny reports whether a user may deny. Requestors who are also approvers
 // can always withdraw their own request, even when they can't approve it.
-func (e *Engine) CanDeny(req *Request, user string) (bool, error) {
-	return e.isApprover(req.Config, slices.Concat(req.Require, req.DenyAlso), user)
+func (e *Engine) CanDeny(req *Request, user Person) (bool, error) {
+	return e.isApprover(req.Config, slices.Concat(req.Require, req.DenyAlso), user.Login)
 }
 
 func (e *Engine) isApprover(cfg *config.Config, requirements []config.Requirement, user string) (bool, error) {
@@ -96,7 +96,7 @@ func (e *Engine) isApprover(cfg *config.Config, requirements []config.Requiremen
 	return false, nil
 }
 
-func (e *Engine) evaluateGroup(req *Request, requirement config.Requirement, approvals []string) (GroupStatus, error) {
+func (e *Engine) evaluateGroup(req *Request, requirement config.Requirement, approvals []Person) (GroupStatus, error) {
 	if requirement.Policy != "" {
 		policy, ok := req.Config.Policies[requirement.Policy]
 		if !ok {
@@ -129,7 +129,7 @@ type tally struct {
 }
 
 // tally counts the approvals that come from the given approvers.
-func (e *Engine) tally(req *Request, approvers []string, minApprovals int, requireAll bool, approvals []string) (tally, error) {
+func (e *Engine) tally(req *Request, approvers []string, minApprovals int, requireAll bool, approvals []Person) (tally, error) {
 	eligible, err := e.expandApprovers(approvers)
 	if err != nil {
 		return tally{}, err
@@ -149,14 +149,19 @@ func (e *Engine) tally(req *Request, approvers []string, minApprovals int, requi
 	}
 	if !e.allowSelfApproval {
 		for _, requestor := range req.Requestors {
-			eligible = filterUser(eligible, requestor)
+			eligible = filterUser(eligible, requestor.Login)
 		}
 	}
 
+	var counted []Person
 	var approved []string
-	for _, user := range approvals {
-		if containsUser(eligible, user) && !containsUser(approved, user) {
-			approved = append(approved, user)
+	for _, voter := range approvals {
+		if !e.allowSelfApproval && slices.ContainsFunc(req.Requestors, voter.Is) {
+			continue // Possibly under a new name
+		}
+		if containsUser(eligible, voter.Login) && !slices.ContainsFunc(counted, voter.Is) {
+			counted = append(counted, voter)
+			approved = append(approved, voter.Login)
 		}
 	}
 
@@ -172,7 +177,7 @@ func (e *Engine) tally(req *Request, approvers []string, minApprovals int, requi
 }
 
 // evaluateAdvancedGroup evaluates a group with the advanced "from" format.
-func (e *Engine) evaluateAdvancedGroup(req *Request, requirement config.Requirement, policy config.Policy, approvals []string) (GroupStatus, error) {
+func (e *Engine) evaluateAdvancedGroup(req *Request, requirement config.Requirement, policy config.Policy, approvals []Person) (GroupStatus, error) {
 	status := GroupStatus{Name: requirement.Name(), Logic: policy.GetLogic()}
 	results := make([]bool, len(policy.From))
 	for i, source := range policy.From {

@@ -12,7 +12,7 @@ func evaluate(t *testing.T, policy string, teams map[string][]string, requestor 
 	cfg := parseConfig(t, "version: 1\npolicies: {p: "+policy+"}\nworkflows: {w: {require: [{policy: p}]}}")
 	w, _ := cfg.GetWorkflow("w")
 	res, err := NewEngine(NewParser(false), false, &mockTeamResolver{teams: teams}).Evaluate(&Request{
-		Config: cfg, Require: w.Require, Requestors: []string{requestor}, Comments: comments,
+		Config: cfg, Require: w.Require, Requestors: []Person{{Login: requestor, ID: 7}}, Comments: comments,
 	})
 	require.NoError(t, err)
 	return res
@@ -62,7 +62,7 @@ func TestEditedComments(t *testing.T) {
 func TestDenialTeamLookupErrorIsNotIgnored(t *testing.T) {
 	cfg := parseConfig(t, "version: 1\npolicies: {p: {approvers: [team:x]}}\nworkflows: {w: {require: [{policy: p}]}}")
 	w, _ := cfg.GetWorkflow("w")
-	_, err := NewEngine(NewParser(false), false, &errorTeamResolver{}).CanDeny(&Request{Config: cfg, Require: w.Require}, "a")
+	_, err := NewEngine(NewParser(false), false, &errorTeamResolver{}).CanDeny(&Request{Config: cfg, Require: w.Require}, Person{Login: "a"})
 	require.Error(t, err)
 }
 
@@ -70,6 +70,15 @@ func TestApproversListsOnlyEligibleVoters(t *testing.T) {
 	res := evaluate(t, "{approvers: [alice, bob], min_approvals: 1}", nil, "req",
 		Comment{User: "stranger", Body: "approve"}, Comment{User: "bob", Body: "lgtm"}, Comment{User: "BOB", Body: "yes"})
 	assert.Equal(t, []string{"bob"}, res.Approvers)
+}
+
+func TestPeopleAreComparedByIDToo(t *testing.T) {
+	const policy = "{approvers: [alice, bob, dave], min_approvals: 2}"
+	vote := func(user string, id int64) Comment { return Comment{User: user, UserID: id, Body: "approve"} }
+	assert.Equal(t, StatusPending, evaluate(t, policy, nil, "old", vote("alice", 7), vote("bob", 2)).Status, "the requestor, renamed")
+	assert.Equal(t, StatusPending, evaluate(t, policy, nil, "bob", vote("alice", 1), vote("bob", 2)).Status, "a new owner of the requestor's name")
+	assert.Equal(t, StatusPending, evaluate(t, policy, nil, "req", vote("alice", 1), vote("bob", 1)).Status, "one voter under two names")
+	assert.Equal(t, StatusApproved, evaluate(t, policy, nil, "req", vote("alice", 1), vote("bob", 2)).Status)
 }
 
 func TestParser_Votes(t *testing.T) {

@@ -39,6 +39,11 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	if err != nil {
 		return nil, err
 	}
+	people, err := h.requestors(ctx, input.Workflow, workflow)
+	if err != nil {
+		return nil, err
+	}
+	state.Requestor, state.RequestorID, state.AlsoRequestedBy = people[0].Login, people[0].ID, people[1:]
 	evidence, err := readEvidence(input.Evidence, workflow.RequiredEvidence)
 	if err != nil {
 		return nil, err
@@ -143,7 +148,6 @@ func (h *Handler) newState(w *config.Workflow, input RequestInput) (*IssueState,
 		Workflow:       input.Workflow,
 		Version:        input.Version,
 		Environment:    environment,
-		Requestor:      os.Getenv("GITHUB_ACTOR"),
 		RunID:          os.Getenv("GITHUB_RUN_ID"),
 		CommitSHA:      os.Getenv("GITHUB_SHA"),
 		Branch:         os.Getenv("GITHUB_REF_NAME"),
@@ -151,14 +155,8 @@ func (h *Handler) newState(w *config.Workflow, input RequestInput) (*IssueState,
 		StageStartedAt: now,
 		Status:         statusPending,
 	}
-	if s.Requestor == "" {
-		return nil, fmt.Errorf("GITHUB_ACTOR is not set, so self-approval could not be prevented")
-	}
 	if !validSHA.MatchString(s.CommitSHA) {
 		return nil, fmt.Errorf("GITHUB_SHA is not a full commit SHA: %q", s.CommitSHA)
-	}
-	if actor := os.Getenv("GITHUB_TRIGGERING_ACTOR"); !strings.EqualFold(actor, s.Requestor) {
-		s.TriggeredBy = actor
 	}
 	if input.TrackPendingRun {
 		if environment == "" {

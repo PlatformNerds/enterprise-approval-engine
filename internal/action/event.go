@@ -15,6 +15,15 @@ type Event struct {
 	Comment *struct {
 		ID int64 `json:"id"`
 	} `json:"comment"`
+	WorkflowRun *struct {
+		Event           string  `json:"event"`
+		Actor           account `json:"actor"`
+		TriggeringActor account `json:"triggering_actor"`
+	} `json:"workflow_run"`
+}
+
+type account struct {
+	Login string `json:"login"`
 }
 
 // ReadEvent reads the event that triggered the workflow.

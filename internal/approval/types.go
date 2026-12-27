@@ -2,6 +2,7 @@
 package approval
 
 import (
+	"strings"
 	"time"
 
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
@@ -18,6 +19,19 @@ const (
 	// StatusCancelled means the request can no longer be approved.
 	StatusCancelled Status = "cancelled"
 )
+
+// Person is a GitHub account. Its login can be changed, and then be claimed by
+// somebody else; its ID can't.
+type Person struct {
+	Login string `json:"login"`
+	ID    int64  `json:"id,omitempty"` // 0 if unknown
+}
+
+// Is reports whether both are the same account. Either the ID or the login is
+// enough, as this is used to exclude people.
+func (p Person) Is(other Person) bool {
+	return (p.ID != 0 && p.ID == other.ID) || strings.EqualFold(p.Login, other.Login)
+}
 
 // Vote is one counted approval or denial.
 type Vote struct {
@@ -71,7 +85,7 @@ type Request struct {
 	DenyAlso []config.Requirement
 	// Requestors are the users behind the request. They cannot approve it
 	// unless self-approval is allowed.
-	Requestors []string
+	Requestors []Person
 	Comments   []Comment
 }
 
@@ -79,7 +93,11 @@ type Request struct {
 type Comment struct {
 	ID        int64
 	User      string
+	UserID    int64
 	Body      string
 	Edited    bool // Changed since it was posted, possibly by somebody else
 	CreatedAt time.Time
 }
+
+// Author returns who posted the comment.
+func (c Comment) Author() Person { return Person{Login: c.User, ID: c.UserID} }

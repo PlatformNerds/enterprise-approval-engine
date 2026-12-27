@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/approval"
 )
 
 // Request statuses stored in IssueState.Status. All but pending are final.
@@ -29,11 +31,14 @@ type IssueState struct {
 	Version     string `json:"version,omitempty"`
 	Environment string `json:"environment,omitempty"`
 	Requestor   string `json:"requestor"`
-	TriggeredBy string `json:"triggered_by,omitempty"` // Who re-ran the request job, if not the requestor
-	RunID       string `json:"run_id,omitempty"`
-	CommitSHA   string `json:"commit_sha"` // The commit being approved, and the only one ever tagged
-	Branch      string `json:"branch,omitempty"`
-	CreatedAt   string `json:"created_at"`
+	RequestorID int64  `json:"requestor_id,omitempty"`
+	// AlsoRequestedBy are others behind the run, such as who re-ran it.
+	AlsoRequestedBy []approval.Person `json:"also_requested_by,omitempty"`
+
+	RunID     string `json:"run_id,omitempty"`
+	CommitSHA string `json:"commit_sha"` // The commit being approved, and the only one ever tagged
+	Branch    string `json:"branch,omitempty"`
+	CreatedAt string `json:"created_at"`
 
 	Status         string   `json:"status"`
 	CompletedAt    string   `json:"completed_at,omitempty"`
@@ -74,7 +79,7 @@ type SubIssueInfo struct {
 	Status      string `json:"status"` // "open", "approved" or "denied"
 	// Votes are eligible users who closed the sub-issue, when closing counts
 	// as approval (require_approval_comment: false).
-	Votes []string `json:"votes,omitempty"`
+	Votes []approval.Person `json:"votes,omitempty"`
 }
 
 // StageCompletion records when a stage was completed.

@@ -67,7 +67,7 @@ func (h *Handler) ProcessComment(ctx context.Context, input ProcessCommentInput)
 	if vote.IsDenial {
 		allowed, reaction = engine.CanDeny, "-1"
 	}
-	eligible, err := allowed(req, comment.User)
+	eligible, err := allowed(req, approval.Person{Login: comment.User, ID: comment.UserID})
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func (h *Handler) ProcessSubIssue(ctx context.Context, number int, env Environme
 	}
 
 	if stage == r.state.CurrentStage && !r.workflow.SubIssueSettings.RequiresApprovalComment() {
-		if err := h.countCloser(ctx, r, info, sub.ClosedBy); err != nil {
+		if err := h.countCloser(ctx, r, info, approval.Person{Login: sub.ClosedBy, ID: sub.ClosedByID}); err != nil {
 			return nil, err
 		}
 	}
@@ -187,7 +187,7 @@ func (h *Handler) ProcessSubIssue(ctx context.Context, number int, env Environme
 }
 
 // countCloser records closing the sub-issue as a vote, if the closer is eligible.
-func (h *Handler) countCloser(ctx context.Context, r *request, info *SubIssueInfo, closer string) error {
+func (h *Handler) countCloser(ctx context.Context, r *request, info *SubIssueInfo, closer approval.Person) error {
 	engine, _ := h.engine(r.workflow, teamResolver{ctx, h})
 	req, err := h.votes(ctx, r)
 	if err != nil {
@@ -197,7 +197,7 @@ func (h *Handler) countCloser(ctx context.Context, r *request, info *SubIssueInf
 	if err != nil {
 		return err
 	}
-	if eligible && !slices.ContainsFunc(info.Votes, func(v string) bool { return strings.EqualFold(v, closer) }) {
+	if eligible && !slices.ContainsFunc(info.Votes, closer.Is) {
 		info.Votes = append(info.Votes, closer)
 	}
 	return nil

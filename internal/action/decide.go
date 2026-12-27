@@ -23,10 +23,7 @@ func (h *Handler) votes(ctx context.Context, r *request) (*approval.Request, err
 	req := &approval.Request{
 		Config:     h.config,
 		Require:    r.workflow.Require,
-		Requestors: []string{r.state.Requestor},
-	}
-	if r.state.TriggeredBy != "" {
-		req.Requestors = append(req.Requestors, r.state.TriggeredBy)
+		Requestors: append([]approval.Person{{Login: r.state.Requestor, ID: r.state.RequestorID}}, r.state.AlsoRequestedBy...),
 	}
 
 	_, parser := h.engine(r.workflow, nil)
@@ -77,14 +74,14 @@ func (h *Handler) votes(ctx context.Context, r *request) (*approval.Request, err
 	}
 	if current != nil {
 		for _, user := range current.Votes {
-			req.Comments = append(req.Comments, approval.Comment{User: user, Body: "/approve"})
+			req.Comments = append(req.Comments, approval.Comment{User: user.Login, UserID: user.ID, Body: "/approve"})
 		}
 	}
 	return req, nil
 }
 
 func toComment(c github.IssueComment) approval.Comment {
-	return approval.Comment{ID: c.ID, User: c.User, Body: c.Body, Edited: c.Edited, CreatedAt: c.CreatedAt}
+	return approval.Comment{ID: c.ID, User: c.User, UserID: c.UserID, Body: c.Body, Edited: c.Edited, CreatedAt: c.CreatedAt}
 }
 
 // evaluate decides where a pending request stands.

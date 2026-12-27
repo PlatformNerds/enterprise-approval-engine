@@ -23,6 +23,8 @@ type Issue struct {
 	HTMLURL  string
 	Labels   []string
 	ClosedBy string
+	// ClosedByID is the account ID of ClosedBy.
+	ClosedByID int64
 	// Repository is the "owner/repo" the issue lives in, when GitHub reports it.
 	Repository string
 }
@@ -35,6 +37,7 @@ type IssueComment struct {
 	ID        int64
 	NodeID    string // ID in the GraphQL API
 	User      string
+	UserID    int64
 	Body      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -194,6 +197,7 @@ func commentFromGitHub(c *github.IssueComment) IssueComment {
 		ID:        c.GetID(),
 		NodeID:    c.GetNodeID(),
 		User:      c.GetUser().GetLogin(),
+		UserID:    c.GetUser().GetID(),
 		Body:      c.GetBody(),
 		CreatedAt: c.GetCreatedAt().Time,
 		UpdatedAt: c.GetUpdatedAt().Time,
@@ -218,6 +222,7 @@ func issueFromGitHub(issue *github.Issue) *Issue {
 		HTMLURL:    issue.GetHTMLURL(),
 		Labels:     labels,
 		ClosedBy:   issue.GetClosedBy().GetLogin(),
+		ClosedByID: issue.GetClosedBy().GetID(),
 		Repository: repo,
 	}
 }

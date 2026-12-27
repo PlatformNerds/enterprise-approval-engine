@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,10 @@ type Server struct {
 	// PageSize caps the entries per page. GitHub's own limit is 100.
 	PageSize int
 
+	// UserIDs overrides the ID that is otherwise derived from a user's name, to
+	// act out a rename.
+	UserIDs map[string]int64
+
 	nextID     int64
 	tagObjects map[string]string
 }
@@ -84,7 +89,7 @@ func New() *Server {
 		Issues: map[int]*Issue{}, Tags: map[string]string{}, Branches: map[string]string{"main": HeadSHA},
 		Teams: map[string][]string{}, Files: map[string]map[string]string{}, Waiting: map[int64][]string{},
 		Reactions: map[int64][]string{}, Pulls: map[int]map[string]any{}, Milestone: map[string]string{},
-		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, PageSize: 100, tagObjects: map[string]string{}, nextID: 1000,
+		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, UserIDs: map[string]int64{}, PageSize: 100, tagObjects: map[string]string{}, nextID: 1000,
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
@@ -263,7 +268,23 @@ func reply(w http.ResponseWriter, status int, v any) {
 
 type obj = map[string]any
 
-func user(login string) obj { return obj{"login": login} }
+// UserID returns the ID of a user.
+func (s *Server) UserID(login string) int64 {
+	if id, ok := s.UserIDs[login]; ok {
+		return id
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(login)))
+	return int64(h.Sum32())
+}
+
+func (s *Server) user(login string) obj {
+	kind := "User"
+	if strings.HasSuffix(login, "[bot]") {
+		kind = "Bot"
+	}
+	return obj{"login": login, "id": s.UserID(login), "type": kind}
+}
 
 func missing() (int, any) { return http.StatusNotFound, obj{"message": "Not Found"} }
 
@@ -287,9 +308,12 @@ func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
 		}
 		out := []obj{}
 		for _, m := range members {
-			out = append(out, user(m))
+			out = append(out, s.user(m))
 		}
 		return 200, out
+	}
+	if len(parts) == 2 && parts[0] == "users" {
+		return 200, s.user(parts[1])
 	}
 	if len(parts) < 3 || parts[0] != "repos" {
 		return missing()
@@ -376,16 +400,16 @@ func (s *Server) issue(i *Issue) obj {
 	out := obj{
 		"id": int64(i.Number) + 500000, "number": i.Number, "title": i.Title, "body": i.Body, "state": i.State,
 		"labels": labels, "html_url": s.URL + "/" + Repo + "/issues/" + strconv.Itoa(i.Number),
-		"repository_url": s.URL + "/api/v3/repos/" + Repo, "user": user("github-actions[bot]"),
+		"repository_url": s.URL + "/api/v3/repos/" + Repo, "user": s.user("github-actions[bot]"),
 	}
 	if i.State == "closed" {
-		out["closed_by"] = user(i.ClosedBy)
+		out["closed_by"] = s.user(i.ClosedBy)
 	}
 	return out
 }
 
-func comment(c *Comment) obj {
-	return obj{"id": c.ID, "node_id": fmt.Sprintf("IC_%d", c.ID), "body": c.Body, "user": user(c.User), "created_at": c.Created, "updated_at": c.Updated}
+func (s *Server) comment(c *Comment) obj {
+	return obj{"id": c.ID, "node_id": fmt.Sprintf("IC_%d", c.ID), "body": c.Body, "user": s.user(c.User), "created_at": c.Created, "updated_at": c.Updated}
 }
 
 func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {
@@ -434,11 +458,11 @@ func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {
 	switch rest[1] {
 	case "comments":
 		if r.Method == http.MethodPost {
-			return 201, comment(s.addComment(n, "github-actions[bot]", str(in, "body")))
+			return 201, s.comment(s.addComment(n, "github-actions[bot]", str(in, "body")))
 		}
 		out := []obj{}
 		for _, c := range i.Comments {
-			out = append(out, comment(c))
+			out = append(out, s.comment(c))
 		}
 		return 200, out
 	case "parent":

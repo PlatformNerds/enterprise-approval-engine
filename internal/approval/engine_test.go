@@ -221,7 +221,7 @@ workflows:
 	req := &Request{
 		Config:     cfg,
 		Require:    workflow.Require,
-		Requestors: []string{"alice"},
+		Requestors: []Person{{Login: "alice"}},
 		Comments:   []Comment{{User: "alice", Body: "approve"}},
 	}
 	result, err := engine.Evaluate(req)
@@ -254,7 +254,7 @@ workflows:
 	req := &Request{
 		Config:     cfg,
 		Require:    workflow.Require,
-		Requestors: []string{"alice"},
+		Requestors: []Person{{Login: "alice"}},
 		Comments:   []Comment{{User: "alice", Body: "approve"}},
 	}
 	result, err := engine.Evaluate(req)
@@ -1153,7 +1153,7 @@ workflows:
 	req := &Request{
 		Config:     cfg,
 		Require:    workflow.Require,
-		Requestors: []string{"alice"},
+		Requestors: []Person{{Login: "alice"}},
 		Comments:   []Comment{{User: "alice", Body: "approve"}},
 	}
 	result, err := engine.Evaluate(req)

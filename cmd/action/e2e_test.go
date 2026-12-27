@@ -500,6 +500,61 @@ func TestReview1_UnknownEditHistoryFailsClosed(t *testing.T) {
 	assert.Equal(t, "approved", out["status"])
 }
 
+func TestReview2_RequestsNeedAPerson(t *testing.T) {
+	bot := []string{"GITHUB_ACTOR=github-actions[bot]", "GITHUB_TRIGGERING_ACTOR=github-actions[bot]"}
+	upstream := func(event, actor string) map[string]any {
+		login := map[string]any{"login": actor}
+		return map[string]any{"workflow_run": map[string]any{"event": event, "actor": login, "triggering_actor": login}}
+	}
+	for name, tc := range map[string]struct {
+		event any
+		env   []string
+	}{
+		"dispatched with GITHUB_TOKEN":     {nil, append(bot, "GITHUB_EVENT_NAME=workflow_dispatch")},
+		"repository_dispatch by an app":    {nil, []string{"GITHUB_ACTOR=acme-app[bot]", "GITHUB_EVENT_NAME=repository_dispatch"}},
+		"re-run by a bot":                  {nil, []string{"GITHUB_TRIGGERING_ACTOR=acme-app[bot]"}},
+		"schedule":                         {nil, []string{"GITHUB_EVENT_NAME=schedule"}},
+		"after a run started by a bot":     {upstream("workflow_dispatch", "github-actions[bot]"), []string{"GITHUB_EVENT_NAME=workflow_run"}},
+		"after a scheduled run":            {upstream("schedule", "carol"), []string{"GITHUB_EVENT_NAME=workflow_run"}},
+		"after a chain of runs":            {upstream("workflow_run", "carol"), []string{"GITHUB_EVENT_NAME=workflow_run"}},
+		"after a run nothing is known of":  {map[string]any{}, []string{"GITHUB_EVENT_NAME=workflow_run"}},
+		"the account's name is taken over": {nil, []string{"GITHUB_ACTOR_ID=5"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, simple)
+			_, err := w.run("request", tc.event, append(tc.env, "workflow=w", "version=v1.0.0")...)
+			require.Error(t, err)
+			assert.Empty(t, w.gh.Issues)
+		})
+	}
+}
+
+func TestReview2_BotRequestorsAreAnOptIn(t *testing.T) {
+	w := newWorld(t, strings.Replace(simple, "{w: {", "{w: {allow_bot_requestor: true, ", 1))
+	n := w.request("version=v1.0.0", "GITHUB_ACTOR=github-actions[bot]", "GITHUB_TRIGGERING_ACTOR=alice", "GITHUB_EVENT_NAME=workflow_dispatch")
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"], "people who are known are still excluded")
+	assert.Equal(t, "approved", w.vote(n, "bob", "approve")["status"])
+}
+
+func TestReview2_EveryoneBehindARunIsARequestor(t *testing.T) {
+	w := newWorld(t, simple)
+	login := map[string]any{"login": "alice"}
+	event := map[string]any{"workflow_run": map[string]any{"event": "push", "actor": login, "triggering_actor": login}}
+	_, err := w.run("request", event, "workflow=w", "version=v1.0.0", "GITHUB_EVENT_NAME=workflow_run")
+	require.NoError(t, err)
+	assert.Equal(t, "ignored", w.vote(1, "alice", "approve")["status"])
+	assert.Equal(t, "approved", w.vote(1, "bob", "approve")["status"])
+}
+
+func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")
+	w.gh.UserIDs["alice"] = w.gh.UserID("old-alice")
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"])
+	assert.Equal(t, "pending", func() string { out, _ := w.check(n); return out["status"] }())
+	assert.Equal(t, "approved", w.vote(n, "bob", "approve")["status"])
+}
+
 func TestReview_VotesBeyondTheFirstPageCount(t *testing.T) {
 	w := newWorld(t, "policies: {p: {approvers: [alice, bob, dave, 'team:big']}}\nworkflows: {w: {require: [{policy: p}], on_approved: {tagging: {start_version: v1.0.0, auto_increment: patch}}}}\n")
 	w.gh.PageSize = 2
