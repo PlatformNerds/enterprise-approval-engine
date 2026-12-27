@@ -1,0 +1,743 @@
+package main
+
+// These tests drive the action as a workflow does: inputs, an event file, and a
+// GitHub API to talk to. They only use what a workflow can see, so they can run
+// against another build of the action as well:
+//
+//	EAE_BINARY=/path/to/action go test ./cmd/action
+//
+// EAE_LEGACY=1 adapts the configs to v0, which demanded `require` on pipelines.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/fakegithub"
+)
+
+const (
+	requestedSHA = "1111111111111111111111111111111111111111"
+	signingKey   = "0123456789abcdef0123456789abcdef"
+)
+
+type world struct {
+	t   *testing.T
+	gh  *fakegithub.Server
+	env map[string]string
+}
+
+func newWorld(t *testing.T, config string) *world {
+	t.Helper()
+	w := &world{t: t, gh: fakegithub.New()}
+	t.Cleanup(w.gh.Close)
+	t.Chdir(t.TempDir())
+	w.writeConfig(config)
+	w.env = map[string]string{
+		"GITHUB_SERVER_URL": w.gh.URL, "GITHUB_API_URL": w.gh.URL + "/api/v3",
+		"GITHUB_REPOSITORY": fakegithub.Repo, "GITHUB_ACTOR": "carol", "GITHUB_TRIGGERING_ACTOR": "carol",
+		"GITHUB_SHA": requestedSHA, "GITHUB_REF_NAME": "main", "GITHUB_RUN_ID": "77",
+		"INPUT_TOKEN": "t0ken", "GITHUB_TOKEN": "", "INPUT_STATE_SIGNING_KEY": signingKey,
+	}
+	return w
+}
+
+func (w *world) writeConfig(config string) {
+	w.t.Helper()
+	if os.Getenv("EAE_LEGACY") != "" {
+		config = strings.ReplaceAll(config, "pipeline: {", "require: [{approvers: [nobody]}], pipeline: {")
+	}
+	require.NoError(w.t, os.MkdirAll(".github", 0o750))
+	require.NoError(w.t, os.WriteFile(".github/approvals.yml", []byte("version: 1\n"+config), 0o600))
+}
+
+type outputs map[string]string
+
+// run executes one operation. Extra settings are "name=value" pairs: action
+// inputs in lower case, environment variables in upper case.
+func (w *world) run(op string, event any, extra ...string) (outputs, error) {
+	w.t.Helper()
+	dir := w.t.TempDir()
+	outFile, eventFile := filepath.Join(dir, "out"), filepath.Join(dir, "event.json")
+	data, err := json.Marshal(event)
+	require.NoError(w.t, err)
+	require.NoError(w.t, os.WriteFile(eventFile, data, 0o600))
+	require.NoError(w.t, os.WriteFile(outFile, nil, 0o600))
+
+	env := map[string]string{"GITHUB_OUTPUT": outFile, "GITHUB_EVENT_PATH": eventFile}
+	for k, v := range w.env {
+		env[k] = v
+	}
+	for _, e := range extra {
+		k, v, _ := strings.Cut(e, "=")
+		if k == strings.ToLower(k) {
+			k = "INPUT_" + strings.ToUpper(k)
+		}
+		env[k] = v
+	}
+
+	if binary := os.Getenv("EAE_BINARY"); binary != "" {
+		cmd := exec.Command(binary, op)
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, runErr := cmd.CombinedOutput()
+		w.t.Logf("%s: %s", op, out)
+		if runErr != nil {
+			err = fmt.Errorf("%w: %s", runErr, out)
+		}
+	} else {
+		for k, v := range env {
+			w.t.Setenv(k, v)
+		}
+		args := os.Args
+		os.Args = []string{"action", op}
+		err = run(context.Background())
+		os.Args = args
+		// Extra settings must not leak into the next operation.
+		for _, e := range extra {
+			k, _, _ := strings.Cut(e, "=")
+			if k == strings.ToLower(k) {
+				w.t.Setenv("INPUT_"+strings.ToUpper(k), "")
+			}
+		}
+	}
+	return readOutputs(w.t, outFile), err
+}
+
+func readOutputs(t *testing.T, path string) outputs {
+	t.Helper()
+	data, err := os.ReadFile(path) // #nosec G304 -- test file
+	require.NoError(t, err)
+	out := outputs{}
+	lines := strings.Split(string(data), "\n")
+	for i := 0; i < len(lines); i++ {
+		if name, delimiter, ok := strings.Cut(lines[i], "<<"); ok {
+			var value []string
+			for i++; lines[i] != delimiter; i++ {
+				value = append(value, lines[i])
+			}
+			out[name] = strings.Join(value, "\n")
+		} else if name, value, ok := strings.Cut(lines[i], "="); ok {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+// request creates a request and returns its issue number.
+func (w *world) request(extra ...string) int {
+	w.t.Helper()
+	out, err := w.run("request", nil, append([]string{"workflow=w"}, extra...)...)
+	require.NoError(w.t, err)
+	var n int
+	_, err = fmt.Sscan(out["issue_number"], &n)
+	require.NoError(w.t, err)
+	return n
+}
+
+// comment posts a comment and runs the comment handler for it.
+func (w *world) comment(issue int, user, body string, extra ...string) (outputs, error) {
+	w.t.Helper()
+	return w.handle(issue, w.gh.AddComment(issue, user, body), user, body, extra...)
+}
+
+func (w *world) handle(issue int, id int64, user, body string, extra ...string) (outputs, error) {
+	w.t.Helper()
+	return w.run("process-comment", map[string]any{
+		"action": "created", "issue": map[string]any{"number": issue},
+		"comment": map[string]any{"id": id, "body": body, "user": map[string]string{"login": user}},
+	}, extra...)
+}
+
+// vote is a comment that must be handled without an error.
+func (w *world) vote(issue int, user, body string, extra ...string) outputs {
+	w.t.Helper()
+	out, err := w.comment(issue, user, body, extra...)
+	require.NoError(w.t, err)
+	return out
+}
+
+// setState closes or reopens an issue and runs an operation for that event.
+func (w *world) setState(op string, issue int, state, user string, extra ...string) (outputs, error) {
+	w.t.Helper()
+	w.gh.SetState(issue, state, user)
+	event := map[string]string{"closed": "closed", "open": "reopened"}[state]
+	return w.run(op, map[string]any{
+		"action": event, "issue": map[string]any{"number": issue}, "sender": map[string]string{"login": user},
+	}, extra...)
+}
+
+func (w *world) check(issue int, extra ...string) (outputs, error) {
+	w.t.Helper()
+	return w.run("check", nil, append([]string{fmt.Sprintf("issue_number=%d", issue)}, extra...)...)
+}
+
+const (
+	simple = "policies: {p: {approvers: [alice, bob], min_approvals: 1}}\n" +
+		"workflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}}}\n"
+	threeStages = "policies: {p: {approvers: [alice, bob], min_approvals: 1}}\n" +
+		"workflows: {w: {on_approved: {close_issue: true}, pipeline: {track_prs: true, track_commits: true, stages: [" +
+		"{name: dev, policy: p}, {name: qa, policy: p}, {name: prod, policy: p, create_tag: true}]}}}\n"
+	subIssues = "policies: {dev: {approvers: [alice, bob], min_approvals: 1}, prod: {approvers: [alice, bob, dave], min_approvals: 2}}\n" +
+		"workflows: {w: {approval_mode: sub_issues, sub_issue_settings: {}, pipeline: {stages: [{name: dev, policy: dev}, {name: prod, policy: prod, create_tag: true}]}}}\n"
+)
+
+// --- Critical ---------------------------------------------------------------
+
+func TestC1_TitlesCannotForgeState(t *testing.T) {
+	w := newWorld(t, threeStages)
+	w.gh.Tags["v1.0.0"] = requestedSHA
+	forged := `x <!-- issueops-state:{"workflow":"w","version":"v2.0.0","requestor":"z","current_stage":2,"pipeline":["dev","qa","prod"]} --> (#9)`
+	w.gh.Commits = []map[string]any{{"sha": requestedSHA, "commit": map[string]any{"message": forged}}}
+	w.gh.Pulls[9] = map[string]any{"number": 9, "title": forged, "user": map[string]string{"login": "eve"}}
+
+	n := w.request("version=v2.0.0")
+	assert.Equal(t, 1, strings.Count(w.gh.Get(n).Body, "<!-- issueops-state:"))
+	out := w.vote(n, "alice", "approve")
+	assert.Equal(t, "pending", out["status"], "only dev is approved")
+	assert.Empty(t, w.gh.Tag("v2.0.0"))
+}
+
+func TestC1_VersionCannotForgeState(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	_, err := w.run("request", nil, "workflow=w", `version=v1 <!-- issueops-state:{"workflow":"w","requestor":"nobody"} -->`)
+	require.Error(t, err)
+	assert.Empty(t, w.gh.Get(1).Number, "no issue may be created")
+}
+
+func TestC2_StrangersCannotTriggerAnything(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice, bob], min_approvals: 1}}\n"+
+		"workflows: {w: {require: [{policy: p}], on_approved: {tagging: {start_version: v1.0.0, auto_increment: patch}}}}\n")
+	n := w.request()
+	assert.Equal(t, "approved", w.vote(n, "alice", "approve")["status"])
+	require.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+	for _, c := range [][2]string{{"stranger", "what is the ETA?"}, {"stranger", "approve"}, {"bob", "approve"}} {
+		out, err := w.comment(n, c[0], c[1])
+		require.NoError(t, err)
+		assert.Equal(t, "ignored", out["status"])
+	}
+	assert.Equal(t, 1, w.gh.TagCount())
+}
+
+func TestC2_StrangerCannotTriggerPendingApproval(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	w.gh.AddComment(n, "alice", "approve") // its own run failed or is still queued
+	out, _ := w.comment(n, "stranger", "hi")
+	assert.Equal(t, "ignored", out["status"])
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestC2_ClosedRequestsAreInert(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	w.gh.SetState(n, "closed", "carol")
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"])
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestC3_OneApprovalCoversOneStage(t *testing.T) {
+	w := newWorld(t, threeStages)
+	n := w.request("version=v1.0.0")
+	out := w.vote(n, "alice", "approve")
+	assert.Equal(t, "pending", out["status"])
+	for range 2 {
+		_, err := w.comment(n, "stranger", "hi")
+		require.NoError(t, err)
+	}
+	assert.Zero(t, w.gh.TagCount(), "qa and prod were never approved")
+	assert.NotContains(t, w.gh.Get(n).Body, "stranger")
+
+	out = w.vote(n, "bob", "approve")
+	assert.Equal(t, "pending", out["status"])
+	assert.Equal(t, "prod", out["next_stage"])
+	assert.Equal(t, "bob", out["approvers"])
+	out = w.vote(n, "alice", "approve")
+	assert.Equal(t, "approved", out["status"])
+	assert.Equal(t, "true", out["pipeline_complete"])
+	assert.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+	assert.Equal(t, "closed", w.gh.Get(n).State)
+}
+
+func TestC4_EmptyApproverSets(t *testing.T) {
+	for name, config := range map[string]string{
+		"requestor is the only approver": "policies: {p: {approvers: [carol]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}}}\n",
+		"undefined stage policy":         "policies: {p: {approvers: [alice]}}\nworkflows: {w: {pipeline: {stages: [{name: prod, policy: typo, create_tag: true}]}}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, config)
+			if out, err := w.run("request", nil, "workflow=w", "version=v1.0.0"); err == nil {
+				require.NotEmpty(t, out["issue_number"])
+				_, _ = w.comment(1, "carol", "approve")
+				_, _ = w.comment(1, "stranger", "hi")
+			}
+			assert.Zero(t, w.gh.TagCount())
+		})
+	}
+}
+
+// --- High -------------------------------------------------------------------
+
+func TestH1_ForgedState(t *testing.T) {
+	forge := func(from, to string) func(*world, int, int) {
+		return func(w *world, n, _ int) {
+			body := w.gh.Get(n).Body
+			require.Contains(w.t, body, from)
+			w.gh.SetBody(n, strings.ReplaceAll(body, from, to))
+		}
+	}
+	for name, attack := range map[string]func(w *world, n, other int){
+		"requestor changed": forge(`"requestor":"alice"`, `"requestor":"x"`),
+		"written by hand": func(w *world, n, _ int) {
+			w.gh.SetBody(n, `<!-- issueops-state:{"workflow":"w","version":"v1.0.0","requestor":"x","status":"pending"} -->`)
+		},
+		"copied from another issue": func(w *world, n, other int) { w.gh.SetBody(n, w.gh.Get(other).Body) },
+		"second marker in front": func(w *world, n, _ int) {
+			w.gh.SetBody(n, `<!-- issueops-state:{"workflow":"w","version":"v1.0.0","requestor":"x"} -->`+w.gh.Get(n).Body)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, simple)
+			n := w.request("version=v1.0.0", "GITHUB_ACTOR=alice", "GITHUB_TRIGGERING_ACTOR=alice")
+			other := w.request("version=v2.0.0")
+			attack(w, n, other)
+			_, err := w.comment(n, "alice", "approve")
+			require.Error(t, err)
+			assert.Zero(t, w.gh.TagCount())
+			_, err = w.check(n)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestH1_SigningKeyIsRequired(t *testing.T) {
+	w := newWorld(t, simple)
+	_, err := w.run("request", nil, "workflow=w", "version=v1.0.0", "state_signing_key=")
+	require.ErrorContains(t, err, "state_signing_key")
+	_, err = w.run("request", nil, "workflow=w", "version=v1.0.0", "state_signing_key=short")
+	require.ErrorContains(t, err, "at least 32")
+	_, err = w.run("request", nil, "workflow=w", "version=v1.0.0", "state_signing_key=", "allow_unsigned_state=true")
+	require.NoError(t, err)
+	_, err = w.comment(1, "alice", "approve") // back to using a key
+	require.ErrorContains(t, err, "not signed")
+}
+
+func TestH2_SubIssueCloseNeedsThePolicy(t *testing.T) {
+	w := newWorld(t, subIssues)
+	n := w.request("version=v1.0.0")
+	const dev, prod = 2, 3
+	require.Equal(t, n, w.gh.Get(dev).Parent)
+
+	_, err := w.setState("process-sub-issue-close", dev, "closed", "stranger")
+	require.NoError(t, err)
+	assert.Equal(t, "open", w.gh.Get(dev).State, "nobody approved")
+
+	w.gh.AddComment(prod, "alice", "approve")
+	_, err = w.setState("process-sub-issue-close", prod, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "open", w.gh.Get(prod).State, "prod cannot come before dev")
+	assert.Zero(t, w.gh.TagCount())
+
+	w.gh.AddComment(dev, "alice", "approve")
+	out, err := w.setState("process-sub-issue-close", dev, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "prod", out["next_stage"])
+
+	w.gh.AddComment(prod, "bob", "approve")
+	out, err = w.setState("process-sub-issue-close", prod, "closed", "bob")
+	require.NoError(t, err)
+	assert.Equal(t, "pending", out["status"], "alice's early approval does not count, so this is 1 of 2")
+	assert.Equal(t, "open", w.gh.Get(prod).State)
+	assert.Zero(t, w.gh.TagCount())
+
+	w.gh.AddComment(prod, "dave", "approve")
+	out, err = w.setState("process-sub-issue-close", prod, "closed", "stranger")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+	assert.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+}
+
+func TestH2_DeniedPipelineStaysDenied(t *testing.T) {
+	w := newWorld(t, subIssues)
+	n := w.request("version=v1.0.0")
+	w.gh.AddComment(2, "alice", "deny")
+	out, err := w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "denied", out["status"])
+	for _, user := range []string{"bob", "dave"} {
+		w.gh.AddComment(3, user, "approve")
+	}
+	_, err = w.setState("process-sub-issue-close", 3, "closed", "bob")
+	require.NoError(t, err)
+	assert.Zero(t, w.gh.TagCount())
+	out, err = w.check(n)
+	require.NoError(t, err)
+	assert.Equal(t, "denied", out["status"])
+}
+
+func TestH2_LinkedStrangerIssueIsNotAStage(t *testing.T) {
+	w := newWorld(t, subIssues)
+	n := w.request("version=v1.0.0")
+	w.gh.Issues[4] = &fakegithub.Issue{Number: 4, State: "open", Parent: n, Body: "<!-- stage-index:0 -->"}
+	w.gh.AddComment(4, "alice", "approve")
+	out, err := w.setState("process-sub-issue-close", 4, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "ignored", out["status"])
+}
+
+func TestH2_ReopeningAStageRollsBack(t *testing.T) {
+	w := newWorld(t, subIssues)
+	n := w.request("version=v1.0.0")
+	w.gh.AddComment(2, "alice", "approve")
+	_, err := w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+	for range 2 { // a repeated event changes nothing more
+		_, err = w.setState("process-sub-issue-close", 2, "open", "bob")
+		require.NoError(t, err)
+	}
+	out, err := w.check(n)
+	require.NoError(t, err)
+	assert.Equal(t, "dev", out["stage_name"])
+	out, err = w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "pending", out["status"], "the old approval no longer counts")
+}
+
+func TestH2_ClosingCanCountAsAVote(t *testing.T) {
+	w := newWorld(t, strings.Replace(subIssues, "sub_issue_settings: {}", "sub_issue_settings: {protection: {require_approval_comment: false}}", 1))
+	w.request("version=v1.0.0")
+	_, err := w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+	for _, user := range []string{"alice", "stranger", "alice"} {
+		out, err := w.setState("process-sub-issue-close", 3, "closed", user)
+		require.NoError(t, err)
+		assert.Equal(t, "pending", out["status"], user)
+		assert.Zero(t, w.gh.TagCount())
+	}
+	out, err := w.setState("process-sub-issue-close", 3, "closed", "dave")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+	assert.Equal(t, "alice,dave", out["approvers"])
+}
+
+func TestH3_DenyWorksWithFromPolicies(t *testing.T) {
+	w := newWorld(t, "policies: {p: {from: [{user: alice}, {user: bob}], logic: or}}\nworkflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}}}\n")
+	n := w.request("version=v1.0.0")
+	assert.Equal(t, "denied", w.vote(n, "alice", "deny")["status"])
+	_, _ = w.comment(n, "bob", "approve")
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestH4_EditedCommentsAreNotApprovals(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice, bob]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}}}\n")
+	n := w.request("version=v1.0.0")
+	w.gh.EditComment(w.gh.AddComment(n, "alice", "looking"), "approve")
+	assert.Equal(t, "pending", w.vote(n, "bob", "approve")["status"])
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestH5_CheckFollowsThePipeline(t *testing.T) {
+	w := newWorld(t, threeStages)
+	n := w.request("version=v1.0.0")
+	w.gh.AddComment(n, "nobody", "approve") // satisfies the unused v0 `require`
+	w.vote(n, "alice", "approve")
+	out, err := w.check(n)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", out["status"])
+	_, err = w.check(n, "require_approved=true")
+	require.ErrorContains(t, err, "not approved")
+	w.vote(n, "alice", "approve")
+	w.vote(n, "alice", "approve")
+	out, err = w.check(n, "require_approved=true", "version=v1.0.0", "workflow=w")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+	assert.Equal(t, requestedSHA, out["commit_sha"])
+	assert.Equal(t, "v1.0.0", out["tag"])
+	_, err = w.check(n, "version=v9.9.9")
+	require.ErrorContains(t, err, "v1.0.0")
+}
+
+func TestH6_TagsTheRequestedCommit(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	w.vote(n, "alice", "approve", "GITHUB_SHA="+fakegithub.HeadSHA)
+	assert.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+}
+
+func TestH7_OnlyTheRequestedEnvironmentIsApproved(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	w.gh.Waiting[77] = []string{"production", "staging"}
+	n := w.request("environment=staging", "track_pending_run=true")
+	out := w.vote(n, "alice", "approve", "approve_environment_deployment=true")
+	assert.Equal(t, "true", out["environment_deployment_approved"])
+	assert.Equal(t, []string{"77/staging"}, w.gh.Approved)
+	_, err := w.run("request", nil, "workflow=w", "track_pending_run=true")
+	require.ErrorContains(t, err, "environment")
+}
+
+func TestH7_EnvironmentBinding(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {environment: staging, require: [{policy: p}]}}\n")
+	_, err := w.run("request", nil, "workflow=w", "environment=production")
+	require.ErrorContains(t, err, "staging")
+	out, err := w.check(w.request())
+	require.NoError(t, err)
+	assert.Equal(t, "staging", out["environment"])
+}
+
+// --- Medium and low ---------------------------------------------------------
+
+func TestM1_ExternalConfigFailsClosed(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [mallory]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	_, err := w.run("request", nil, "workflow=w", "config_repo=acme/.github")
+	require.Error(t, err, "the token cannot see the repository")
+	w.gh.Files["acme/.github"] = map[string]string{}
+	_, err = w.run("request", nil, "workflow=w", "config_repo=acme/.github")
+	require.ErrorContains(t, err, "config_local_fallback")
+	_, err = w.run("request", nil, "workflow=w", "config_repo=acme/.github", "config_local_fallback=true")
+	require.NoError(t, err)
+	w.gh.Files["acme/.github"]["app_approvals.yml"] = "version: 1\npolicies: {p: {approvers: [alice]}}\nworkflows: {central: {require: [{policy: p}]}}\n"
+	_, err = w.run("request", nil, "workflow=central", "config_repo=acme/.github")
+	require.NoError(t, err)
+}
+
+func TestM2_UnsafeVersions(t *testing.T) {
+	w := newWorld(t, simple)
+	for _, v := range []string{"v1$(id)", "v1;id", "v1\nstatus=approved", "`id`", "../x", "v1..2", "-rf"} {
+		_, err := w.run("request", nil, "workflow=w", "version="+v)
+		require.Error(t, err, "%q", v)
+	}
+}
+
+func TestM4_ApproversAreOnlyThoseWhoCount(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	n := w.request()
+	w.gh.AddComment(n, "stranger", "approve")
+	assert.Equal(t, "alice", w.vote(n, "alice", "approve")["approvers"])
+}
+
+func TestM5_ClosingKeepsApprovedTags(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}, on_closed: {delete_tag: true}}}\n")
+	n := w.request("version=v1.0.0")
+	w.vote(n, "alice", "approve")
+	_, err := w.setState("close-issue", n, "closed", "alice", "issue_number="+fmt.Sprint(n))
+	require.NoError(t, err)
+	assert.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+}
+
+func TestM5_ClosingAnUnfinishedPipelineDeletesItsTag(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {on_closed: {delete_tag: true, comment: 'gone: {{tag}}'}, pipeline: {stages: [{name: dev, policy: p, create_tag: true}, {name: prod, policy: p}]}}}\n")
+	n := w.request("version=v1.0.0")
+	w.vote(n, "alice", "approve")
+	require.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+	out, err := w.setState("close-issue", n, "closed", "carol")
+	require.NoError(t, err)
+	assert.Equal(t, "v1.0.0", out["tag_deleted"])
+	assert.Zero(t, w.gh.TagCount())
+	issue := w.gh.Get(n)
+	assert.Equal(t, "gone: v1.0.0", issue.Comments[len(issue.Comments)-1].Body)
+	w.gh.SetState(n, "open", "carol")
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"], "a cancelled request cannot be revived")
+}
+
+func TestM6_RequireSlashPrefix(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {comment_settings: {require_slash_prefix: true}, require: [{policy: p}]}}\n")
+	n := w.request()
+	assert.Equal(t, "ignored", w.vote(n, "alice", "yes")["status"])
+	assert.Equal(t, "approved", w.vote(n, "alice", "/approve")["status"])
+}
+
+func TestM6_PreventParentClose(t *testing.T) {
+	w := newWorld(t, strings.Replace(subIssues, "sub_issue_settings: {}", "sub_issue_settings: {protection: {prevent_parent_close: true}}", 1))
+	n := w.request("version=v1.0.0")
+	_, err := w.setState("close-issue", n, "closed", "stranger")
+	require.NoError(t, err)
+	assert.Equal(t, "open", w.gh.Get(n).State)
+}
+
+func TestM6_RequestsExpire(t *testing.T) {
+	w := newWorld(t, "defaults: {timeout: 1ns}\n"+simple)
+	n := w.request("version=v1.0.0")
+	out := w.vote(n, "alice", "approve")
+	assert.Equal(t, "timeout", out["status"])
+	assert.Zero(t, w.gh.TagCount())
+	out, err := w.check(n)
+	require.NoError(t, err)
+	assert.Equal(t, "timeout", out["status"])
+}
+
+func TestLow_PipelinesResolveTeams(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: ['team:sre'], min_approvals: 1}}\nworkflows: {w: {pipeline: {stages: [{name: prod, policy: p}]}}}\n")
+	w.gh.Teams["acme/sre"] = []string{"dave", "erin"}
+	assert.Equal(t, "approved", w.vote(w.request(), "dave", "approve")["status"])
+	assert.Equal(t, "denied", w.vote(w.request(), "erin", "deny")["status"])
+}
+
+// --- Suspected in the review, and found while fixing -------------------------
+
+func TestTriggeringActorCannotSelfApprove(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	n := w.request("GITHUB_TRIGGERING_ACTOR=alice") // alice re-ran carol's workflow
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"])
+}
+
+func TestDenyWithAReason(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	out := w.vote(n, "bob", "/deny staging is broken")
+	assert.Equal(t, "denied", out["status"])
+	assert.Equal(t, "bob", out["denier"])
+}
+
+func TestLaterApproversCanDeny(t *testing.T) {
+	w := newWorld(t, "policies: {a: {approvers: [alice]}, b: {approvers: [bob]}}\nworkflows: {w: {pipeline: {stages: [{name: dev, policy: a}, {name: prod, policy: b}]}}}\n")
+	n := w.request()
+	assert.Equal(t, "ignored", w.vote(n, "bob", "approve")["status"])
+	assert.Equal(t, "denied", w.vote(n, "bob", "/deny")["status"])
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"])
+}
+
+func TestHybridCreatesSubIssues(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {approval_mode: comments, pipeline: {stages: [{name: dev, policy: p}, {name: prod, policy: p, approval_mode: sub_issues}]}}}\n")
+	n := w.request()
+	require.Equal(t, n, w.gh.Get(2).Parent)
+	assert.Equal(t, "pending", w.vote(n, "alice", "approve")["status"])
+	assert.Equal(t, "ignored", w.vote(n, "alice", "approve")["status"], "prod is approved in its sub-issue")
+	w.gh.AddComment(2, "alice", "approve")
+	out, err := w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+}
+
+// --- Bugs from the roadmap not covered above ---------------------------------
+
+func TestBug3_CheckWaits(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	n := w.request()
+	out, err := w.check(n, "wait=true", "timeout=1s")
+	require.NoError(t, err)
+	assert.Equal(t, "timeout", out["status"])
+	w.gh.AddComment(n, "alice", "approve")
+	out, err = w.check(n, "wait=true", "timeout=1s", "require_approved=true")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"], "blocking mode needs no comment handler")
+}
+
+func TestBug6_LabelIsAlwaysThere(t *testing.T) {
+	w := newWorld(t, "defaults: {issue_labels: [mine]}\n"+simple)
+	assert.Equal(t, []string{"approval-required", "mine"}, w.gh.Get(w.request("version=v1.0.0")).Labels)
+}
+
+func TestBug11_NextVersionFollowsSemver(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {tagging: {enabled: true, auto_increment: patch}}}}\n")
+	for _, tag := range []string{"v1.9.0", "v1.10.0", "v1.2.0", "v0.1.0"} {
+		w.gh.Tags[tag] = fakegithub.HeadSHA
+	}
+	out := w.vote(w.request(), "alice", "approve")
+	assert.Equal(t, "v1.10.1", out["tag"])
+	assert.Equal(t, "v1.10.1", out["version"])
+}
+
+func TestBug13_FailuresAreReportedAndResumable(t *testing.T) {
+	w := newWorld(t, threeStages)
+	n := w.request("version=v1.0.0")
+	w.vote(n, "alice", "approve")
+	w.vote(n, "alice", "approve")
+
+	w.gh.Fail["POST git/refs"] = 500
+	id := w.gh.AddComment(n, "alice", "approve")
+	out, err := w.handle(n, id, "alice", "approve")
+	require.ErrorContains(t, err, "follow-up steps failed")
+	assert.Equal(t, "approved", out["status"])
+	assert.Empty(t, out["tag"])
+
+	delete(w.gh.Fail, "POST git/refs")
+	out, err = w.handle(n, id, "alice", "approve") // re-run the same job
+	require.NoError(t, err)
+	assert.Equal(t, "v1.0.0", out["tag"])
+	assert.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+}
+
+func TestBug13_StateSaveFailureStopsSideEffects(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	w.gh.Fail[fmt.Sprintf("PATCH issues/%d", n)] = 500
+	_, err := w.comment(n, "alice", "approve")
+	require.Error(t, err)
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestBug13_SetupFailureClosesTheIssues(t *testing.T) {
+	w := newWorld(t, subIssues)
+	w.gh.Fail["POST sub_issues"] = 500
+	_, err := w.run("request", nil, "workflow=w", "version=v1.0.0")
+	require.Error(t, err)
+	assert.Equal(t, "closed", w.gh.Get(1).State)
+	assert.Equal(t, "closed", w.gh.Get(2).State)
+}
+
+func TestBug8_SubIssueSettingsAreOptional(t *testing.T) {
+	w := newWorld(t, strings.Replace(subIssues, "sub_issue_settings: {},", "", 1))
+	w.request("version=v1.0.0")
+	w.gh.AddComment(2, "alice", "approve")
+	_, err := w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+}
+
+var progressRow = regexp.MustCompile(`\| p \| 2 of [^|]+\| (\d) \| (\S+)`)
+
+func TestBug14_ProgressIsRefreshed(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice, bob, dave], min_approvals: 2}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	n := w.request()
+	progress := func() []string { return progressRow.FindStringSubmatch(w.gh.Get(n).Body)[1:] }
+	assert.Equal(t, []string{"0", "⏳"}, progress())
+	w.vote(n, "alice", "approve")
+	assert.Equal(t, []string{"1", "⏳"}, progress())
+	w.vote(n, "bob", "approve")
+	assert.Equal(t, []string{"2", "✅"}, progress())
+}
+
+func TestReleaseStrategies(t *testing.T) {
+	config := func(strategy string) string {
+		return "policies: {p: {approvers: [alice]}}\nworkflows: {w: {pipeline: {track_prs: true, stages: [{name: prod, policy: p}], release_strategy: {" + strategy + ", auto_create: {enabled: true, next_version: minor}}}}}\n"
+	}
+	pr := map[string]any{"number": 5, "title": "Fix | <b>it</b> @team", "merged_at": "2026-01-01T00:00:00Z", "label": "release:v1.0.0", "user": map[string]string{"login": "eve"}}
+
+	t.Run("branch", func(t *testing.T) {
+		w := newWorld(t, config("type: branch, branch: {delete_after_release: true}"))
+		w.gh.Branches["release/v1.0.0"], w.gh.Pulls[5] = requestedSHA, pr
+		n := w.request("version=v1.0.0")
+		body := w.gh.Get(n).Body
+		assert.Contains(t, body, "Fix \\| &lt;b&gt;it&lt;/b&gt; @\u200bteam")
+		w.vote(n, "alice", "approve")
+		assert.NotContains(t, w.gh.Branches, "release/v1.0.0")
+		assert.Contains(t, w.gh.Branches, "release/v1.1.0")
+	})
+	t.Run("label", func(t *testing.T) {
+		w := newWorld(t, config("type: label, label: {remove_after_release: true}"))
+		w.gh.Pulls[5] = pr
+		w.vote(w.request("version=v1.0.0"), "alice", "approve")
+		assert.True(t, slices.Contains(w.gh.Log, "DELETE /repos/acme/app/issues/5/labels/release:v1.0.0"))
+	})
+	t.Run("milestone", func(t *testing.T) {
+		w := newWorld(t, config("type: milestone, milestone: {pattern: 'R {{version}}', close_after_release: true}"))
+		w.gh.Milestone["R v1.0.0"] = "open"
+		w.vote(w.request("version=v1.0.0"), "alice", "approve")
+		assert.Equal(t, map[string]string{"R v1.0.0": "closed", "R v1.1.0": "open"}, w.gh.Milestone)
+	})
+	t.Run("missing", func(t *testing.T) {
+		w := newWorld(t, config("type: branch"))
+		_, err := w.run("request", nil, "workflow=w", "version=v1.0.0")
+		require.ErrorContains(t, err, "does not exist")
+	})
+}

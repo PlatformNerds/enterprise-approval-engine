@@ -89,6 +89,7 @@ func LoadExternal(e External) (*Config, string, error) {
 
 // removedKeys explains keys that existed before v1 and are now rejected.
 var removedKeys = map[string]string{
+	"create_issue":            "an approval covers one commit, and the next release has none yet; run the request workflow once it does",
 	"trigger":                 "it never had any effect; use the workflow's 'environment' key to bind it to an environment",
 	"compare_from_tag":        "it never had any effect",
 	"only_assignee_can_close": "closing a sub-issue now always requires an eligible approver",

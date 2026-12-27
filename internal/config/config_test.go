@@ -951,7 +951,6 @@ workflows:
         auto_create:
           enabled: true
           next_version: minor
-          create_issue: true
           comment: "Next release ready!"
 `
 	cfg, err := Parse([]byte(yaml))
@@ -966,7 +965,6 @@ workflows:
 	assert.True(t, strategy.Branch.DeleteAfterRelease)
 	assert.True(t, strategy.IsAutoCreateEnabled())
 	assert.Equal(t, "minor", strategy.GetNextVersionStrategy())
-	assert.True(t, strategy.AutoCreate.CreateIssue)
 	assert.Equal(t, "Next release ready!", strategy.AutoCreate.Comment)
 }
 

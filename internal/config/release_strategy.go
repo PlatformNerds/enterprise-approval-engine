@@ -86,9 +86,6 @@ type AutoCreateConfig struct {
 	// Options: "patch" (default), "minor" or "major"
 	NextVersion string `yaml:"next_version,omitempty"`
 
-	// CreateIssue creates a new approval issue for the next release
-	CreateIssue bool `yaml:"create_issue,omitempty"`
-
 	// Comment to post when creating next release artifact
 	Comment string `yaml:"comment,omitempty"`
 }

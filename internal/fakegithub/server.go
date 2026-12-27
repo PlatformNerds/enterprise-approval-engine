@@ -1,0 +1,487 @@
+// Package fakegithub is an in-memory stand-in for the parts of the GitHub REST
+// API the action uses. It exists for tests only.
+package fakegithub
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Repo is the repository the server hosts.
+const Repo = "acme/app"
+
+// HeadSHA is the commit at the head of the default branch.
+const HeadSHA = "ffffffffffffffffffffffffffffffffffffffff"
+
+// Comment is an issue comment.
+type Comment struct {
+	ID               int64
+	User, Body       string
+	Created, Updated time.Time
+}
+
+// Issue is an issue with its comments.
+type Issue struct {
+	Number            int
+	Title, Body       string
+	State, ClosedBy   string
+	Labels, Assignees []string
+	Parent            int
+	Comments          []*Comment
+}
+
+// Server is a fake GitHub. Fields may be set before use; use the methods, or
+// hold the lock, once requests are being served.
+type Server struct {
+	*httptest.Server
+	sync.Mutex
+
+	Issues    map[int]*Issue
+	Tags      map[string]string            // name -> commit
+	Branches  map[string]string            // name -> commit
+	Teams     map[string][]string          // "org/slug" -> members
+	Files     map[string]map[string]string // repo -> path -> content
+	Waiting   map[int64][]string           // run -> environments waiting for approval
+	Approved  []string                     // "run/environment"
+	Reactions map[int64][]string           // comment -> reactions
+	Commits   []map[string]any             // returned by every comparison
+	Compared  []string                     // base...head of comparisons
+	Pulls     map[int]map[string]any
+	Milestone map[string]string // title -> state
+	Artifacts map[int][]*Artifact
+	// Fail maps "METHOD path-fragment" to the status such requests get.
+	Fail map[string]int
+	Log  []string // "METHOD path"
+
+	nextID     int64
+	tagObjects map[string]string
+}
+
+// Artifact is an issue artifact; the last version is the current one.
+type Artifact struct {
+	Number   int
+	ID       int64
+	Name     string
+	Type     string
+	Versions []string
+}
+
+// New starts a fake GitHub server.
+func New() *Server {
+	s := &Server{
+		Issues: map[int]*Issue{}, Tags: map[string]string{}, Branches: map[string]string{"main": HeadSHA},
+		Teams: map[string][]string{}, Files: map[string]map[string]string{}, Waiting: map[int64][]string{},
+		Reactions: map[int64][]string{}, Pulls: map[int]map[string]any{}, Milestone: map[string]string{},
+		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, tagObjects: map[string]string{}, nextID: 1000,
+	}
+	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+	return s
+}
+
+func (s *Server) id() int64 { s.nextID++; return s.nextID }
+
+// AddComment posts a comment as a user and returns its ID.
+func (s *Server) AddComment(issue int, user, body string) int64 {
+	s.Lock()
+	defer s.Unlock()
+	return s.addComment(issue, user, body).ID
+}
+
+func (s *Server) addComment(issue int, user, body string) *Comment {
+	now := time.Now().UTC().Truncate(time.Second)
+	c := &Comment{ID: s.id(), User: user, Body: body, Created: now, Updated: now}
+	s.Issues[issue].Comments = append(s.Issues[issue].Comments, c)
+	return c
+}
+
+// EditComment changes a comment's text.
+func (s *Server) EditComment(id int64, body string) {
+	s.Lock()
+	defer s.Unlock()
+	for _, i := range s.Issues {
+		for _, c := range i.Comments {
+			if c.ID == id {
+				c.Body, c.Updated = body, c.Created.Add(time.Minute)
+			}
+		}
+	}
+}
+
+// SetState opens or closes an issue as a user.
+func (s *Server) SetState(issue int, state, user string) {
+	s.Lock()
+	defer s.Unlock()
+	s.Issues[issue].State, s.Issues[issue].ClosedBy = state, user
+}
+
+// SetBody replaces an issue's body, as anyone with write access can.
+func (s *Server) SetBody(issue int, body string) {
+	s.Lock()
+	defer s.Unlock()
+	s.Issues[issue].Body = body
+}
+
+// Get returns a copy of an issue.
+func (s *Server) Get(issue int) Issue {
+	s.Lock()
+	defer s.Unlock()
+	i, ok := s.Issues[issue]
+	if !ok {
+		return Issue{}
+	}
+	out := *i
+	out.Comments = slices.Clone(i.Comments)
+	return out
+}
+
+// Tag returns the commit a tag points to, or "".
+func (s *Server) Tag(name string) string {
+	s.Lock()
+	defer s.Unlock()
+	return s.Tags[name]
+}
+
+// TagCount returns the number of tags.
+func (s *Server) TagCount() int {
+	s.Lock()
+	defer s.Unlock()
+	return len(s.Tags)
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	s.Lock()
+	defer s.Unlock()
+	path := strings.TrimPrefix(r.URL.Path, "/api/v3")
+	s.Log = append(s.Log, r.Method+" "+path)
+	for rule, status := range s.Fail {
+		method, fragment, _ := strings.Cut(rule, " ")
+		if method == r.Method && strings.Contains(path, fragment) {
+			reply(w, status, map[string]string{"message": "injected failure"})
+			return
+		}
+	}
+	var in map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	status, out := s.route(r, path, in)
+	reply(w, status, out)
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	if status == http.StatusNoContent {
+		w.WriteHeader(status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+type obj = map[string]any
+
+func user(login string) obj { return obj{"login": login} }
+
+func missing() (int, any) { return http.StatusNotFound, obj{"message": "Not Found"} }
+
+func str(in obj, key string) string { v, _ := in[key].(string); return v }
+
+func strs(in obj, key string) []string {
+	var out []string
+	list, _ := in[key].([]any)
+	for _, v := range list {
+		out = append(out, v.(string))
+	}
+	return out
+}
+
+func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 5 && parts[0] == "orgs" && parts[2] == "teams" && parts[4] == "members" {
+		members, ok := s.Teams[parts[1]+"/"+parts[3]]
+		if !ok {
+			return missing()
+		}
+		out := []obj{}
+		for _, m := range members {
+			out = append(out, user(m))
+		}
+		return 200, out
+	}
+	if len(parts) < 3 || parts[0] != "repos" {
+		return missing()
+	}
+	repo, rest := parts[1]+"/"+parts[2], parts[3:]
+	if len(rest) == 0 {
+		if _, ok := s.Files[repo]; !ok && repo != Repo {
+			return missing()
+		}
+		return 200, obj{"full_name": repo, "default_branch": "main"}
+	}
+	if rest[0] == "contents" {
+		name := strings.Join(rest[1:], "/")
+		content, ok := s.Files[repo][name]
+		if !ok {
+			return missing()
+		}
+		return 200, obj{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(content))}
+	}
+	if repo != Repo {
+		return missing()
+	}
+	switch rest[0] {
+	case "issues":
+		return s.issues(r, rest[1:], in)
+	case "git":
+		return s.git(r, rest[1:], in)
+	case "actions":
+		return s.actions(r, rest[1:], in)
+	case "tags":
+		out := []obj{}
+		for name := range s.Tags {
+			out = append(out, obj{"name": name})
+		}
+		return 200, out
+	case "compare":
+		s.Compared = append(s.Compared, strings.Join(rest[1:], "/"))
+		return 200, obj{"commits": s.Commits}
+	case "branches":
+		if sha, ok := s.Branches[strings.Join(rest[1:], "/")]; ok {
+			return 200, obj{"name": strings.Join(rest[1:], "/"), "commit": obj{"sha": sha}}
+		}
+	case "pulls":
+		if len(rest) == 1 {
+			out := []obj{}
+			for _, p := range s.Pulls {
+				out = append(out, p)
+			}
+			return 200, out
+		}
+		n, _ := strconv.Atoi(rest[1])
+		if p, ok := s.Pulls[n]; ok {
+			return 200, p
+		}
+	case "milestones":
+		if r.Method == http.MethodPost {
+			s.Milestone[str(in, "title")] = "open"
+			return 201, obj{"number": len(s.Milestone), "title": in["title"]}
+		}
+		if r.Method == http.MethodPatch {
+			for title := range s.Milestone {
+				if fmt.Sprint(len(title)) == rest[1] {
+					s.Milestone[title] = str(in, "state")
+				}
+			}
+			return 200, obj{}
+		}
+		out := []obj{}
+		for title, state := range s.Milestone {
+			out = append(out, obj{"number": len(title), "title": title, "state": state})
+		}
+		return 200, out
+	case "labels":
+		return 201, obj{"name": in["name"]}
+	}
+	return missing()
+}
+
+func (s *Server) issue(i *Issue) obj {
+	labels := []obj{}
+	for _, l := range i.Labels {
+		labels = append(labels, obj{"name": l})
+	}
+	out := obj{
+		"id": int64(i.Number) + 500000, "number": i.Number, "title": i.Title, "body": i.Body, "state": i.State,
+		"labels": labels, "html_url": s.URL + "/" + Repo + "/issues/" + strconv.Itoa(i.Number),
+		"repository_url": s.URL + "/api/v3/repos/" + Repo, "user": user("github-actions[bot]"),
+	}
+	if i.State == "closed" {
+		out["closed_by"] = user(i.ClosedBy)
+	}
+	return out
+}
+
+func comment(c *Comment) obj {
+	return obj{"id": c.ID, "body": c.Body, "user": user(c.User), "created_at": c.Created, "updated_at": c.Updated}
+}
+
+func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {
+	if len(rest) == 0 {
+		if r.Method != http.MethodPost {
+			out := []obj{}
+			for n, p := range s.Pulls {
+				if label := r.URL.Query().Get("labels"); label != "" && p["label"] != label {
+					continue
+				}
+				out = append(out, obj{"number": n, "pull_request": obj{"url": "x"}})
+			}
+			return 200, out
+		}
+		i := &Issue{Number: len(s.Issues) + 1, Title: str(in, "title"), Body: str(in, "body"), State: "open", Labels: strs(in, "labels"), Assignees: strs(in, "assignees")}
+		s.Issues[i.Number] = i
+		return 201, s.issue(i)
+	}
+	if rest[0] == "comments" {
+		id, _ := strconv.ParseInt(rest[1], 10, 64)
+		if len(rest) == 3 && rest[2] == "reactions" {
+			s.Reactions[id] = append(s.Reactions[id], str(in, "content"))
+			return 201, obj{"id": 1}
+		}
+		return missing()
+	}
+	n, _ := strconv.Atoi(rest[0])
+	i, ok := s.Issues[n]
+	if !ok {
+		return missing()
+	}
+	if len(rest) == 1 {
+		if r.Method == http.MethodPatch {
+			if v, ok := in["body"]; ok {
+				i.Body = v.(string)
+			}
+			if v, ok := in["title"]; ok {
+				i.Title = v.(string)
+			}
+			if v := str(in, "state"); v != "" {
+				i.State, i.ClosedBy = v, "github-actions[bot]"
+			}
+		}
+		return 200, s.issue(i)
+	}
+	switch rest[1] {
+	case "comments":
+		if r.Method == http.MethodPost {
+			return 201, comment(s.addComment(n, "github-actions[bot]", str(in, "body")))
+		}
+		out := []obj{}
+		for _, c := range i.Comments {
+			out = append(out, comment(c))
+		}
+		return 200, out
+	case "parent":
+		if p, ok := s.Issues[i.Parent]; ok {
+			return 200, s.issue(p)
+		}
+	case "sub_issues":
+		child := s.Issues[int(in["sub_issue_id"].(float64))-500000]
+		child.Parent = n
+		return 201, s.issue(child)
+	case "labels":
+		return 200, []obj{}
+	case "artifacts":
+		return s.artifacts(r, n, rest[2:], in)
+	}
+	return missing()
+}
+
+func (s *Server) artifacts(r *http.Request, issue int, rest []string, in obj) (int, any) {
+	render := func(a *Artifact, withVersions bool) obj {
+		out := obj{"id": a.ID, "number": a.Number, "name": a.Name, "type": a.Type, "body": a.Versions[len(a.Versions)-1]}
+		if withVersions {
+			versions := []obj{}
+			for i := len(a.Versions) - 1; i >= 0; i-- {
+				versions = append(versions, obj{"version": i + 1, "body": a.Versions[i]})
+			}
+			out = obj{"artifact": out, "versions": versions}
+		}
+		return out
+	}
+	if len(rest) == 0 {
+		if r.Method != http.MethodPost {
+			return missing()
+		}
+		a := &Artifact{Number: len(s.Artifacts[issue]) + 1, ID: s.id(), Name: str(in, "name"), Type: str(in, "type"), Versions: []string{str(in, "body")}}
+		s.Artifacts[issue] = append(s.Artifacts[issue], a)
+		return 201, render(a, false)
+	}
+	for _, a := range s.Artifacts[issue] {
+		if strconv.Itoa(a.Number) == rest[0] {
+			return 200, render(a, true)
+		}
+	}
+	return missing()
+}
+
+func (s *Server) git(r *http.Request, rest []string, in obj) (int, any) {
+	switch {
+	case rest[0] == "tags" && r.Method == http.MethodPost:
+		sha := fmt.Sprintf("%040x", s.id())
+		s.tagObjects[sha] = str(in, "object")
+		return 201, obj{"sha": sha, "tag": in["tag"]}
+	case rest[0] == "tags":
+		if commit, ok := s.tagObjects[rest[1]]; ok {
+			return 200, obj{"sha": rest[1], "object": obj{"type": "commit", "sha": commit}}
+		}
+	case rest[0] == "refs" && r.Method == http.MethodPost:
+		ref, sha := str(in, "ref"), str(in, "sha")
+		if name, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
+			if _, exists := s.Tags[name]; exists {
+				return 422, obj{"message": "Reference already exists"}
+			}
+			if commit, ok := s.tagObjects[sha]; ok {
+				sha = commit
+			}
+			s.Tags[name] = sha
+		} else {
+			s.Branches[strings.TrimPrefix(ref, "refs/heads/")] = sha
+		}
+		return 201, obj{"ref": ref}
+	case len(rest) > 2 && (rest[0] == "ref" || rest[0] == "refs"):
+		refs := s.Branches
+		if rest[1] == "tags" {
+			refs = s.Tags
+		}
+		name := strings.Join(rest[2:], "/")
+		sha, ok := refs[name]
+		if !ok {
+			return missing()
+		}
+		if r.Method == http.MethodDelete {
+			delete(refs, name)
+			return http.StatusNoContent, nil
+		}
+		return 200, obj{"ref": "refs/" + strings.Join(rest[1:], "/"), "object": obj{"type": "commit", "sha": sha}}
+	}
+	return missing()
+}
+
+func (s *Server) actions(r *http.Request, rest []string, in obj) (int, any) {
+	if len(rest) < 2 || rest[0] != "runs" {
+		return missing()
+	}
+	run, _ := strconv.ParseInt(rest[1], 10, 64)
+	waiting := s.Waiting[run]
+	if len(rest) == 2 {
+		status := "in_progress"
+		if len(waiting) > 0 {
+			status = "waiting"
+		}
+		return 200, obj{"id": run, "status": status}
+	}
+	if rest[2] != "pending_deployments" {
+		return missing()
+	}
+	if r.Method == http.MethodPost {
+		var left []string
+		for i, name := range waiting {
+			if slices.Contains(in["environment_ids"].([]any), any(float64(i+1))) {
+				s.Approved = append(s.Approved, fmt.Sprintf("%d/%s", run, name))
+			} else {
+				left = append(left, name)
+			}
+		}
+		s.Waiting[run] = left
+		return 200, []obj{}
+	}
+	out := []obj{}
+	for i, name := range waiting {
+		out = append(out, obj{"environment": obj{"id": i + 1, "name": name}, "current_user_can_approve": true})
+	}
+	return 200, out
+}
