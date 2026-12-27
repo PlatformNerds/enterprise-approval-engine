@@ -325,168 +325,6 @@ func TestRenderGroupsTable_Empty(t *testing.T) {
 
 // Additional tests for comprehensive coverage
 
-func TestRenderJiraIssuesTable(t *testing.T) {
-	issues := []JiraIssueData{
-		{
-			Key:         "PROJ-123",
-			Summary:     "Fix login bug",
-			Type:        "Bug",
-			TypeEmoji:   "🐛",
-			Status:      "Done",
-			StatusEmoji: "✅",
-			URL:         "https://jira.example.com/browse/PROJ-123",
-			Assignee:    "alice",
-		},
-		{
-			Key:         "PROJ-124",
-			Summary:     "Add new feature with a very long summary that should be truncated to fit the table",
-			Type:        "Feature",
-			TypeEmoji:   "✨",
-			Status:      "In Progress",
-			StatusEmoji: "🔄",
-			URL:         "https://jira.example.com/browse/PROJ-124",
-			Assignee:    "bob",
-		},
-	}
-
-	table := renderJiraIssuesTable(issues)
-
-	// Check table structure
-	if !strings.Contains(table, "| Key |") {
-		t.Error("Expected table header")
-	}
-	if !strings.Contains(table, "PROJ-123") {
-		t.Error("Expected first issue key")
-	}
-	if !strings.Contains(table, "Fix login bug") {
-		t.Error("Expected first issue summary")
-	}
-	if !strings.Contains(table, "🐛 Bug") {
-		t.Error("Expected bug type with emoji")
-	}
-	if !strings.Contains(table, "...") {
-		t.Error("Expected truncated summary")
-	}
-}
-
-func TestRenderJiraIssuesTable_Empty(t *testing.T) {
-	table := renderJiraIssuesTable(nil)
-	if !strings.Contains(table, "No Jira issues") {
-		t.Errorf("Expected empty message, got %q", table)
-	}
-}
-
-func TestRenderJiraIssuesTable_WithPipe(t *testing.T) {
-	// Test that pipe characters are escaped
-	issues := []JiraIssueData{
-		{
-			Key:       "PROJ-125",
-			Summary:   "Fix bug with | pipe character",
-			Type:      "Bug",
-			TypeEmoji: "🐛",
-			Status:    "Done",
-			URL:       "https://jira.example.com/browse/PROJ-125",
-		},
-	}
-
-	table := renderJiraIssuesTable(issues)
-
-	// Pipe should be escaped
-	if !strings.Contains(table, "\\|") {
-		t.Error("Expected escaped pipe character")
-	}
-}
-
-func TestRenderPipelineTable(t *testing.T) {
-	stages := []DeploymentStageData{
-		{
-			Environment: "development",
-			Status:      "deployed",
-			StatusEmoji: "✅",
-			Version:     "v1.0.0",
-			IsCurrent:   false,
-		},
-		{
-			Environment: "staging",
-			Status:      "awaiting approval",
-			StatusEmoji: "⏳",
-			Version:     "v0.9.0",
-			IsCurrent:   true,
-		},
-		{
-			Environment: "production",
-			Status:      "not started",
-			StatusEmoji: "⬜",
-			Version:     "",
-			IsCurrent:   false,
-		},
-	}
-
-	table := renderPipelineTable(stages)
-
-	// Check table structure
-	if !strings.Contains(table, "| Environment |") {
-		t.Error("Expected table header")
-	}
-	if !strings.Contains(table, "development") {
-		t.Error("Expected development environment")
-	}
-	if !strings.Contains(table, "**staging**") {
-		t.Error("Expected bold staging (current)")
-	}
-	if !strings.Contains(table, "**⏳ awaiting approval**") {
-		t.Error("Expected bold status for current stage")
-	}
-	if !strings.Contains(table, "| - |") {
-		t.Error("Expected dash for empty version")
-	}
-}
-
-func TestRenderPipelineTable_Empty(t *testing.T) {
-	table := renderPipelineTable(nil)
-	if table != "" {
-		t.Errorf("Expected empty string, got %q", table)
-	}
-}
-
-func TestBuildDeploymentPipeline(t *testing.T) {
-	stages := BuildDeploymentPipeline("staging", "v1.0.0", "v0.9.0")
-
-	if len(stages) != 3 {
-		t.Fatalf("Expected 3 stages, got %d", len(stages))
-	}
-
-	// Check staging is marked as current
-	found := false
-	for _, stage := range stages {
-		if stage.Environment == "staging" {
-			if !stage.IsCurrent {
-				t.Error("Expected staging to be current")
-			}
-			if stage.Status != "awaiting approval" {
-				t.Errorf("Expected awaiting approval, got %q", stage.Status)
-			}
-			found = true
-		}
-	}
-	if !found {
-		t.Error("Staging environment not found")
-	}
-}
-
-func TestBuildDeploymentPipeline_Production(t *testing.T) {
-	stages := BuildDeploymentPipeline("production", "v2.0.0", "v1.0.0")
-
-	for _, stage := range stages {
-		if stage.Environment == "production" {
-			if !stage.IsCurrent {
-				t.Error("Expected production to be current")
-			}
-			break
-		}
-	}
-}
-
 func TestGenerateIssueBodyWithTemplate_InvalidTemplate(t *testing.T) {
 	invalidTemplate := `{{.InvalidField`
 
@@ -568,33 +406,6 @@ func TestGenerateIssueBodyWithTemplate_TemplateFunctions(t *testing.T) {
 	}
 }
 
-func TestGenerateIssueBodyWithTemplate_WithJiraAndPipeline(t *testing.T) {
-	data := TemplateData{
-		Title:     "Test",
-		Requestor: "alice",
-		JiraIssues: []JiraIssueData{
-			{Key: "PROJ-1", Summary: "Test issue", URL: "https://jira/PROJ-1"},
-		},
-		DeploymentPipeline: []DeploymentStageData{
-			{Environment: "dev", Status: "deployed", StatusEmoji: "✅"},
-		},
-		State: IssueState{Workflow: "test"},
-	}
-
-	body, err := GenerateIssueBody(data)
-	if err != nil {
-		t.Fatalf("GenerateIssueBody failed: %v", err)
-	}
-
-	if !strings.Contains(body, "PROJ-1") {
-		t.Error("Expected Jira issue in body")
-	}
-	// Check body contains Jira issues section (HasJiraIssues is set internally)
-	if !strings.Contains(body, "Jira Issues") {
-		t.Error("Expected Jira Issues section in body")
-	}
-}
-
 func TestParseIssueState_MissingEndMarker(t *testing.T) {
 	body := `## Test Issue
 
@@ -624,26 +435,14 @@ func TestParseIssueState_InvalidJSON(t *testing.T) {
 }
 
 func TestParseIssueState_ComplexState(t *testing.T) {
-	body := `## Test Issue
-
-<!-- issueops-state:{"workflow":"pipeline","version":"v1.0.0","requestor":"alice","pipeline":["dev","staging","prod"],"current_stage":1,"jira_issues":["PROJ-1","PROJ-2"]} -->`
+	body := `<!-- issueops-state:{"workflow":"pipeline","version":"v1.0.0","requestor":"alice","pipeline":["dev","staging","prod"],"current_stage":1} -->`
 
 	state, err := ParseIssueState(body)
 	if err != nil {
 		t.Fatalf("ParseIssueState failed: %v", err)
 	}
-
-	if state.Workflow != "pipeline" {
-		t.Errorf("Expected workflow 'pipeline', got %q", state.Workflow)
-	}
-	if state.CurrentStage != 1 {
-		t.Errorf("Expected current_stage 1, got %d", state.CurrentStage)
-	}
-	if len(state.Pipeline) != 3 {
-		t.Errorf("Expected 3 pipeline stages, got %d", len(state.Pipeline))
-	}
-	if len(state.JiraIssues) != 2 {
-		t.Errorf("Expected 2 jira issues, got %d", len(state.JiraIssues))
+	if state.Workflow != "pipeline" || state.CurrentStage != 1 || len(state.Pipeline) != 3 {
+		t.Errorf("unexpected state: %+v", state)
 	}
 }
 

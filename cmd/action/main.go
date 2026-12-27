@@ -203,11 +203,11 @@ func handleProcessComment(ctx context.Context, handler *action.Handler) error {
 	}
 
 	return action.SetOutputs(map[string]string{
-		"status":                        output.Status,
-		"approvers":                     strings.Join(output.Approvers, ","),
-		"denier":                        output.Denier,
-		"satisfied_group":               output.SatisfiedGroup,
-		"tag":                           output.Tag,
+		"status":                          output.Status,
+		"approvers":                       strings.Join(output.Approvers, ","),
+		"denier":                          output.Denier,
+		"satisfied_group":                 output.SatisfiedGroup,
+		"tag":                             output.Tag,
 		"environment_deployment_approved": fmt.Sprintf("%t", output.EnvironmentDeploymentApproved),
 	})
 }

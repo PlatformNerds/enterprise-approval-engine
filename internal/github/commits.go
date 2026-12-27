@@ -123,12 +123,12 @@ func (c *Client) GetPreviousTag(ctx context.Context, currentTag string) (string,
 
 // PullRequest represents a GitHub pull request.
 type PullRequest struct {
-	Number    int    `json:"number"`
-	Title     string `json:"title"`
-	Author    string `json:"author"`
-	URL       string `json:"url"`
-	MergedAt  string `json:"merged_at,omitempty"`
-	MergeSHA  string `json:"merge_sha,omitempty"`
+	Number   int    `json:"number"`
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	URL      string `json:"url"`
+	MergedAt string `json:"merged_at,omitempty"`
+	MergeSHA string `json:"merge_sha,omitempty"`
 }
 
 // GetMergedPRsBetween returns PRs merged between two refs.

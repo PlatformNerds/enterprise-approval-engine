@@ -10,13 +10,13 @@ import (
 
 // Milestone represents a GitHub milestone.
 type Milestone struct {
-	Number      int    `json:"number"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	State       string `json:"state"` // "open" or "closed"
-	OpenIssues  int    `json:"open_issues"`
-	ClosedIssues int   `json:"closed_issues"`
-	URL         string `json:"url"`
+	Number       int    `json:"number"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	State        string `json:"state"` // "open" or "closed"
+	OpenIssues   int    `json:"open_issues"`
+	ClosedIssues int    `json:"closed_issues"`
+	URL          string `json:"url"`
 }
 
 // Branch represents a Git branch.

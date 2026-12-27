@@ -5,11 +5,11 @@ import "time"
 
 // Config represents the complete approvals.yml configuration.
 type Config struct {
-	Version   int                  `yaml:"version"`
-	Defaults  Defaults             `yaml:"defaults,omitempty"`
-	Policies  map[string]Policy    `yaml:"policies"`
-	Workflows map[string]Workflow  `yaml:"workflows"`
-	Semver    SemverConfig         `yaml:"semver,omitempty"`
+	Version   int                 `yaml:"version"`
+	Defaults  Defaults            `yaml:"defaults,omitempty"`
+	Policies  map[string]Policy   `yaml:"policies"`
+	Workflows map[string]Workflow `yaml:"workflows"`
+	Semver    SemverConfig        `yaml:"semver,omitempty"`
 }
 
 // Defaults contains default values applied to all workflows.
@@ -307,7 +307,7 @@ type Requirement struct {
 // IssueConfig defines how approval issues are created.
 type IssueConfig struct {
 	Title               string   `yaml:"title,omitempty"`
-	Body                string   `yaml:"body,omitempty"`     // Custom issue body template (Go template syntax)
+	Body                string   `yaml:"body,omitempty"`      // Custom issue body template (Go template syntax)
 	BodyFile            string   `yaml:"body_file,omitempty"` // Path to custom template file (relative to .github/)
 	Labels              []string `yaml:"labels,omitempty"`
 	AssigneesFromPolicy bool     `yaml:"assignees_from_policy,omitempty"`

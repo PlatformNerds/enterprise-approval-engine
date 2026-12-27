@@ -67,11 +67,11 @@ type ApprovalResult struct {
 
 // Request contains the context for evaluating an approval.
 type Request struct {
-	Config       *config.Config
-	Workflow     *config.Workflow
-	IssueNumber  int
-	Requestor    string // User who initiated the request
-	Comments     []Comment
+	Config      *config.Config
+	Workflow    *config.Workflow
+	IssueNumber int
+	Requestor   string // User who initiated the request
+	Comments    []Comment
 }
 
 // Comment represents an issue comment for approval parsing.

@@ -1,8 +1,5 @@
 # Enterprise Approval Engine
 
-[![en](https://img.shields.io/badge/lang-en-blue.svg)](README.md)
-[![es](https://img.shields.io/badge/lang-es-yellow.svg)](ES/README.md)
-
 An **IssueOps-powered** GitHub Action for enterprise-grade approval workflows. Approvers comment `approve` or `deny` on GitHub Issues, and the action handles policy validation, tag creation, and deployment triggers.
 
 > **What is IssueOps?** IssueOps uses GitHub Issues as the interface for operations. Instead of approving through a separate UI, approvers interact directly with issues—providing a transparent audit trail, familiar UX, and native GitHub notifications.
@@ -130,7 +127,6 @@ jobs:
 | Wait for approval in workflow | Blocking | 5 min | [Examples](docs/EXAMPLES.md#blocking-pattern) |
 | Multi-environment (dev→prod) | Pipeline | 10 min | [Pipelines](docs/PIPELINES.md) |
 | Team-based policies | GitHub App | 15 min | [Team Support](docs/TEAM_SUPPORT.md) |
-| Jira issue tracking | Jira integration | 10 min | [Jira](docs/JIRA_INTEGRATION.md) |
 
 ## Features
 
@@ -139,8 +135,6 @@ jobs:
 - **Mixed Approvers**: Combine individual users and GitHub teams
 - **Progressive Pipelines**: Track deployments through dev → qa → stage → prod
 - **Sub-Issue Approvals**: Create dedicated sub-issues per stage
-- **Jira Integration**: Extract issues from commits, update Fix Versions
-- **Deployment Tracking**: Create GitHub deployments for visibility
 - **External Config**: Centralize policies in a shared repository
 - **GitHub Enterprise Server**: Full GHES support
 
@@ -160,7 +154,7 @@ jobs:
 | `wait` | Poll until approved/denied | No | `false` |
 | `timeout` | Max wait time (e.g., `24h`) | No | `72h` |
 
-See [Configuration Reference](docs/CONFIGURATION.md) for all options including Jira, deployment tracking, and team support inputs.
+See [Configuration Reference](docs/CONFIGURATION.md) for all options.
 
 ### Outputs
 
@@ -248,7 +242,6 @@ permissions:
   contents: write      # Tag creation
   issues: write        # Issue management
   pull-requests: read  # PR tracking (pipelines)
-  deployments: write   # Deployment tracking (optional)
 ```
 
 For team-based approvals, use a [GitHub App token](docs/TEAM_SUPPORT.md).
@@ -272,7 +265,6 @@ See [Troubleshooting](docs/TROUBLESHOOTING.md) for detailed solutions.
 | [Multi-Stage Pipelines](docs/PIPELINES.md) | Progressive deployments, approval modes |
 | [Workflow Examples](docs/EXAMPLES.md) | Copy-paste-ready workflow files |
 | [Team Support](docs/TEAM_SUPPORT.md) | GitHub App setup for team approvals |
-| [Jira Integration](docs/JIRA_INTEGRATION.md) | Issue extraction and Fix Version updates |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common issues and solutions |
 
 ## GitHub Enterprise Server

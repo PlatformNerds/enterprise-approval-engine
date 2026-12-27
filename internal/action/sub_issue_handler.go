@@ -354,7 +354,7 @@ func (h *SubIssueHandler) reopenNoApprovalComment(
 
 	comment := fmt.Sprintf(`**Approval Comment Required**
 
-@%s, please comment ` + "`approve`" + ` or ` + "`deny`" + ` before closing this issue.
+@%s, please comment `+"`approve`"+` or `+"`deny`"+` before closing this issue.
 
 This issue has been automatically reopened.`, closedBy)
 

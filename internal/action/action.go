@@ -397,11 +397,11 @@ type ProcessCommentInput struct {
 
 // ProcessCommentOutput contains outputs from the process-comment action.
 type ProcessCommentOutput struct {
-	Status                       string
-	Approvers                    []string
-	Denier                       string
-	SatisfiedGroup               string
-	Tag                          string
+	Status                        string
+	Approvers                     []string
+	Denier                        string
+	SatisfiedGroup                string
+	Tag                           string
 	EnvironmentDeploymentApproved bool // Whether environment deployment was also approved
 }
 
@@ -510,7 +510,7 @@ func (h *Handler) ProcessComment(ctx context.Context, input ProcessCommentInput)
 		// Post approval comment
 		if workflow.OnApproved.Comment != "" {
 			comment := ReplaceTemplateVars(workflow.OnApproved.Comment, map[string]string{
-				"version":       state.Version,
+				"version":         state.Version,
 				"satisfied_group": result.SatisfiedGroup,
 			})
 			_ = h.client.CreateComment(ctx, input.IssueNumber, comment)

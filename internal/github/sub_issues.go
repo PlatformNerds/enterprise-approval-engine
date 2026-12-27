@@ -15,11 +15,11 @@ type SubIssueRequest struct {
 
 // SubIssueResponse represents the response from sub-issue operations.
 type SubIssueResponse struct {
-	ID        int64  `json:"id"`
-	Number    int    `json:"number"`
-	Title     string `json:"title"`
-	State     string `json:"state"`
-	HTMLURL   string `json:"html_url"`
+	ID        int64          `json:"id"`
+	Number    int            `json:"number"`
+	Title     string         `json:"title"`
+	State     string         `json:"state"`
+	HTMLURL   string         `json:"html_url"`
 	Assignees []*github.User `json:"assignees,omitempty"`
 }
 

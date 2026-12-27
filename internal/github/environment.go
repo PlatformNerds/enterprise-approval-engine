@@ -76,9 +76,9 @@ func (c *Client) GetPendingDeployments(ctx context.Context, runID int64) ([]Pend
 
 // ApproveEnvironmentDeploymentOptions contains options for approving environment deployments.
 type ApproveEnvironmentDeploymentOptions struct {
-	RunID   int64    // Workflow run ID
-	EnvIDs  []int64  // Environment IDs to approve (if empty, approves all pending)
-	Comment string   // Approval comment
+	RunID   int64   // Workflow run ID
+	EnvIDs  []int64 // Environment IDs to approve (if empty, approves all pending)
+	Comment string  // Approval comment
 }
 
 // ApproveEnvironmentDeployment approves pending environment deployments for a workflow run.
@@ -228,4 +228,3 @@ func (c *Client) IsRunWaiting(ctx context.Context, runID int64) (bool, error) {
 	}
 	return run.Status == "waiting", nil
 }
-

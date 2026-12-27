@@ -10,10 +10,10 @@ import (
 type GitHubEvent struct {
 	Action string `json:"action"`
 	Issue  *struct {
-		Number int      `json:"number"`
-		Title  string   `json:"title"`
-		Body   string   `json:"body"`
-		State  string   `json:"state"`
+		Number int    `json:"number"`
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		State  string `json:"state"`
 		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
