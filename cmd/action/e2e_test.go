@@ -646,6 +646,42 @@ func TestReview7_NothingIsCleanedUpBeforeTheTagExists(t *testing.T) {
 	assert.Equal(t, "closed", w.gh.Get(n).State)
 }
 
+func TestReview10_ATakenVersionIsReplaced(t *testing.T) {
+	const other = "2222222222222222222222222222222222222222"
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {comment: 'Tagged {{tag}}', tagging: {enabled: true, auto_increment: patch}}}}\n")
+	w.gh.Tags["v1.0.0"] = fakegithub.HeadSHA
+	n := w.request()
+	w.gh.Fail["POST git/refs"] = 500
+	id := w.gh.AddComment(n, "alice", "approve")
+	_, err := w.handle(n, id, "alice", "approve")
+	require.Error(t, err)
+	delete(w.gh.Fail, "POST git/refs")
+
+	assert.Equal(t, "v1.0.1", w.vote(w.request("GITHUB_SHA="+other), "alice", "approve")["tag"])
+	out, err := w.handle(n, id, "alice", "approve")
+	require.NoError(t, err)
+	assert.Equal(t, "v1.0.2", out["tag"])
+	assert.Equal(t, "v1.0.2", out["version"])
+	assert.Equal(t, map[string]string{"v1.0.0": fakegithub.HeadSHA, "v1.0.1": other, "v1.0.2": requestedSHA}, w.gh.Tags)
+	assert.Contains(t, w.gh.Get(n).Body, "`v1.0.2`")
+	comments := w.gh.Get(n).Comments
+	assert.Equal(t, "Tagged v1.0.2", comments[len(comments)-1].Body)
+}
+
+func TestReview10_AGivenVersionIsNotReplaced(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	w.gh.Fail["POST git/refs"] = 500
+	id := w.gh.AddComment(n, "alice", "approve")
+	_, err := w.handle(n, id, "alice", "approve")
+	require.Error(t, err)
+	delete(w.gh.Fail, "POST git/refs")
+	w.gh.Tags["v1.0.0"] = fakegithub.HeadSHA
+	_, err = w.handle(n, id, "alice", "approve")
+	require.ErrorContains(t, err, "already exists")
+	assert.Equal(t, map[string]string{"v1.0.0": fakegithub.HeadSHA}, w.gh.Tags)
+}
+
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")

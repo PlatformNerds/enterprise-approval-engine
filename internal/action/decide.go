@@ -268,6 +268,7 @@ func (h *Handler) planTag(ctx context.Context, w *config.Workflow, s *IssueState
 	if s.Version == "" {
 		number := tagging.GetStartVersion()
 		if tagging.AutoIncrement != "" {
+			s.AutoVersion = true
 			latest, err := h.client.GetLatestTagWithPrefix(ctx, tagging.TagPrefix())
 			if err != nil {
 				return err
@@ -419,13 +420,41 @@ func (h *Handler) createTag(ctx context.Context, r *request) error {
 	case s.CommitSHA:
 		return nil // An earlier attempt got this far.
 	case "":
-		return h.client.CreateTag(ctx, github.CreateTagOptions{
+		err := h.client.CreateTag(ctx, github.CreateTagOptions{
 			Name:    s.Tag,
 			SHA:     s.CommitSHA,
 			Message: fmt.Sprintf("Release %s\n\nApproved in issue #%d by %s", s.Tag, r.issue.Number, strings.Join(s.Approvers, ", ")),
 		})
+		if err == nil || !s.AutoVersion {
+			return err
+		}
+		// It may have failed because another request was a moment faster.
+		if existing, lookupErr := h.client.TagCommit(ctx, s.Tag); lookupErr != nil || existing == "" {
+			return err
+		}
+	}
+	if s.AutoVersion {
+		return h.createNextTag(ctx, r)
 	}
 	return fmt.Errorf("tag %s already exists at %s, not at the approved commit %s", s.Tag, shortSHA(existing), shortSHA(s.CommitSHA))
+}
+
+// createNextTag picks a new version for a request whose tag was taken between
+// the approval and now, and tags the same approved commit with it.
+func (h *Handler) createNextTag(ctx context.Context, r *request) error {
+	s := r.state
+	version, tag := s.Version, s.Tag
+	s.Version, s.Tag = "", ""
+	if err := h.planTag(ctx, r.workflow, s); err != nil {
+		s.Version, s.Tag = version, tag
+		return err
+	}
+	visible, _, _ := strings.Cut(r.issue.Body, stateMarkerStart)
+	if err := h.write(ctx, r, strings.ReplaceAll(visible, "`"+version+"`", "`"+s.Version+"`")); err != nil {
+		return err
+	}
+	h.comment(ctx, r.issue.Number, fmt.Sprintf("🏷️ Tag `%s` was taken in the meantime, so this release becomes `%s`. The approved commit is the same.", tag, s.Tag))
+	return h.createTag(ctx, r)
 }
 
 // approveEnvironment approves the waiting deployment of the request's own

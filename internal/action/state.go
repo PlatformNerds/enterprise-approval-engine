@@ -49,6 +49,9 @@ type IssueState struct {
 	Done           []string `json:"done,omitempty"` // Side effects already carried out
 
 	Tag string `json:"tag,omitempty"` // Tag this request creates, once decided
+	// AutoVersion means the engine chose Version, so it may choose another one
+	// if somebody else takes the tag first.
+	AutoVersion bool `json:"auto_version,omitempty"`
 
 	Evidence     []EvidenceInfo `json:"evidence,omitempty"`
 	CancelReason string         `json:"cancel_reason,omitempty"` // If the engine cancelled the request
