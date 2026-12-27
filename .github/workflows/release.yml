@@ -102,6 +102,8 @@ jobs:
           fi
           docker run --rm "$IMAGE:$TAG" version | tee version.txt
           grep -qF "$TAG" version.txt
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")"
+          echo "Image: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
 
   release:
     needs: pull

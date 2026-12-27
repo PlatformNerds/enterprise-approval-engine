@@ -195,9 +195,10 @@ workflows:
 
   # Gate without a tag, for examples/workflows/blocking-approval.yml
   change-gate:
-    description: "Approval to run a change"
+    description: "Approval to run a change in production"
+    environment: production
     require:
-      - policy: dev-team
+      - policy: leads  # Users only: blocking mode can't read teams
     on_approved:
       close_issue: true
 
@@ -320,7 +321,7 @@ workflows:
       auto_close_remaining: true
       # Protection settings
       protection:
-        # Approvers comment "approve" and then close the sub-issue. With false,
+        # Approvers comment "/approve" and then close the sub-issue. With false,
         # closing is enough, even through a pull request that says "closes #12".
         require_approval_comment: true
         # Parent issue can't be closed until all sub-issues are done

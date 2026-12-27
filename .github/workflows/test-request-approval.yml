@@ -8,6 +8,10 @@ on:
         description: Version to approve, for example v1.2.0
         required: true
         type: string
+      ref:
+        description: Branch, tag or full commit SHA to approve (default is the newest commit)
+        required: false
+        type: string
       workflow:
         description: Workflow from .github/approvals.yml
         required: true
@@ -27,14 +31,15 @@ permissions: {}
 jobs:
   request:
     runs-on: ubuntu-latest
-    # The signing key is an environment secret, and the environment only accepts
-    # the default branch. A repository secret could be read by anyone who can push
-    # a branch with a workflow in it.
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
     environment:
       name: approval-engine
       deployment: false
     permissions:
-      contents: read
+      contents: read # the policy and the commit
       issues: write
       pull-requests: read # only for track_prs
     steps:
@@ -47,6 +52,7 @@ jobs:
           action: request
           workflow: ${{ inputs.workflow }}
           version: ${{ inputs.version }}
+          ref: ${{ inputs.ref }}
           token: ${{ github.token }}
           state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 

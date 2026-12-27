@@ -5,7 +5,9 @@
 #
 # Set up the staging and production environments with no required reviewers, and
 # limit their deployment branches to the default branch. Otherwise a workflow on
-# another branch can use their secrets and skip this check.
+# another branch can use their secrets and skip this check. GitHub only promises
+# that in private repositories from Pro and Team on: see
+# docs/PRIVATE_REPOSITORIES.md for GitHub Free.
 name: "Flow B: Deploy"
 
 on:
@@ -21,9 +23,10 @@ permissions: {}
 jobs:
   verify:
     runs-on: ubuntu-latest
-    # The signing key is an environment secret, and the environment only accepts
-    # the default branch. A repository secret could be read by anyone who can push
-    # a branch with a workflow in it.
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
     environment:
       name: approval-engine
       deployment: false
@@ -35,9 +38,6 @@ jobs:
       environment: ${{ steps.approval.outputs.environment }}
       commit_sha: ${{ steps.approval.outputs.commit_sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - id: approval
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:

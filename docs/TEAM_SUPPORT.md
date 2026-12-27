@@ -47,6 +47,10 @@ steps:
 
 A tag that is created with an app token does start workflows that run on tag pushes, unlike one created with `GITHUB_TOKEN`.
 
+An app token expires after an hour, so [blocking mode](EXAMPLES.md#blocking) can't wait longer than that with teams.
+
+On GitHub Free, a private repository can only protect the private key [as well as the signing key](PRIVATE_REPOSITORIES.md#github-free): everyone with write access can get at it, and the app's permissions with it.
+
 ## 4. Name the teams
 
 Use the slug from the team's URL, `github.com/orgs/ORG/teams/SLUG`:
@@ -64,5 +68,5 @@ policies:
 - Members of child teams count too.
 - `team:org/slug` names a team of another organization. An app token only works for the organization it was created for, so this needs another kind of token.
 - Membership is read when votes are processed. Someone who leaves the team before the request is approved no longer counts.
-- With `require_all`, every member must approve. An empty team can never approve.
+- With `require_all`, every member must approve. An empty team can never approve, nor can a team whose only member made the request. Somebody named directly in `approvers` is left out if they made the request, and the others decide.
 - If a team cannot be read, the action fails. It does not skip the team.

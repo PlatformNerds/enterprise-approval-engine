@@ -1,7 +1,8 @@
 # Flow B, step 1 of 3: request a deployment.
 #
-# Flow B gates deployments with approval issues alone, so it works without the
-# required reviewers feature. Approving the issue starts flow-b-deploy.yml.
+# Flow B gates deployments with approval issues alone. It needs no required
+# reviewers, so it works in private repositories on every plan. What it can
+# protect there depends on the plan: see docs/PRIVATE_REPOSITORIES.md.
 #
 # approvals.yml needs workflows named staging-deploy and production-deploy, each
 # bound to its environment with `environment:`.
@@ -14,6 +15,10 @@ on:
         description: Version to approve, for example v1.2.0
         required: true
         type: string
+      ref:
+        description: Branch, tag or full commit SHA to approve (default is the newest commit)
+        required: false
+        type: string
       environment:
         description: Target environment
         required: true
@@ -25,26 +30,25 @@ permissions: {}
 jobs:
   request:
     runs-on: ubuntu-latest
-    # The signing key is an environment secret, and the environment only accepts
-    # the default branch. A repository secret could be read by anyone who can push
-    # a branch with a workflow in it.
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
     environment:
       name: approval-engine
       deployment: false
     permissions:
-      contents: read
+      contents: read # the policy and the commit
       issues: write
       pull-requests: read # only for track_prs
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: request
           workflow: ${{ inputs.environment }}-deploy
           version: ${{ inputs.version }}
+          ref: ${{ inputs.ref }}
           environment: ${{ inputs.environment }}
           token: ${{ github.token }}
           state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}

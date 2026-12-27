@@ -1,7 +1,11 @@
+# PLAN: in a private repository, Flow A needs GitHub Enterprise. Other plans have
+# required reviewers only in public repositories; use Flow B there.
+#
 # Flow A, step 1 of 2: request approval and wait at a protected environment.
 #
 # The deploy job waits for the environment's required reviewers. Approving the
-# issue also approves the environment, through flow-a-handle-approval-env.yml.
+# issue also approves the environment, through flow-a-handle-approvals.yml, and
+# denying or closing it rejects the environment, which ends this run.
 #
 # Set up the staging and production environments with required reviewers, limit
 # their deployment branches to the default branch, and add APPROVAL_SIGNING_KEY to
@@ -9,7 +13,7 @@
 # workflows named staging-deploy and production-deploy, each bound to its
 # environment with `environment:`.
 #
-# GitHub cancels a job that has waited 30 days for a reviewer.
+# If nobody decides, GitHub fails the waiting job after 30 days.
 name: "Flow A: Deploy"
 
 on:
@@ -30,9 +34,10 @@ permissions: {}
 jobs:
   request:
     runs-on: ubuntu-latest
-    # The signing key is an environment secret, and the environment only accepts
-    # the default branch. A repository secret could be read by anyone who can push
-    # a branch with a workflow in it.
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
     environment:
       name: approval-engine
       deployment: false
@@ -43,9 +48,6 @@ jobs:
     outputs:
       issue_number: ${{ steps.request.outputs.issue_number }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
@@ -61,6 +63,7 @@ jobs:
     needs: request
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    # Requests that are waiting may hold up others for the same environment.
     concurrency:
       group: deploy-${{ inputs.environment }}
       queue: max

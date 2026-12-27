@@ -4,7 +4,7 @@ The `message` output and the job log give the reason for every result. To see mo
 
 ## Nothing happens after a comment
 
-**No workflow run?** Comment handlers only run from the default branch, and the examples only react to open issues with the `approval-required` label.
+**No workflow run, or a skipped one?** Handlers only run from the default branch, and the examples only react to open issues with the `approval-required` label, and to comments that contain a word used for voting.
 
 **Status `ignored`?** The `message` output says why. The action reacts with 😕 to a vote that does not count:
 
@@ -17,6 +17,21 @@ The `message` output and the job log give the reason for every result. To see mo
 **Status `pending`?** The policy needs more approvals. A policy with neither `min_approvals` nor `require_all` needs everyone.
 
 ## Errors
+
+**`this run was started by ..., which hides the person behind it`**
+A bot, an app or a schedule started the request. Start the workflow yourself, or read about [requests from bots](CONFIGURATION.md#requests-from-bots).
+
+**Warning: `anyone with write access can ...`**
+The plan or the settings of the repository let people with write access get around approvals. See [Private repositories](PRIVATE_REPOSITORIES.md).
+
+**The run fails with "not allowed to deploy to approval-engine due to environment protection rules"**
+That is the protection of the signing key at work. Run the workflow from the default branch. To request approval for another branch, use the [`ref` input](PIPELINES.md#which-commit-is-approved).
+
+**The config is not found, although it is there**
+It is read from the default branch, so merge it first. The job needs `contents: read`.
+
+**`could not check whether comments were edited`**
+The action could not read the edit history through GitHub's GraphQL API. It doesn't count votes without it. Re-run the job.
 
 **`state_signing_key is required`**
 The secret is missing or empty. If it is in the `approval-engine` environment, the job needs `environment: approval-engine`, and must run on a branch that the environment allows.
@@ -34,7 +49,7 @@ The config has an unknown key. Settings that were removed in v1 are explained in
 `GITHUB_TOKEN` cannot read teams. Use a [GitHub App token](TEAM_SUPPORT.md), and check the slug.
 
 **`tag ... already exists`**
-The action never moves a tag. Request another version.
+The action never moves a tag. Request another version. Versions from `auto_increment` are replaced by the next free one instead.
 
 **`the decision (approved) is recorded, but follow-up steps failed`**
 For example, the tag could not be created because `contents: write` is missing. Fix the cause and re-run the job. It continues with the steps that failed.
@@ -53,6 +68,7 @@ The runner needs access to `ghcr.io`, and must run Linux.
 - The request needs `track_pending_run: true` and an `environment`.
 - `environment_approval_token` must belong to a required reviewer of that environment. `GITHUB_TOKEN` never works.
 - With **Prevent self-review** on, that reviewer cannot be the one who started the deployment.
+- In a private repository, required reviewers need GitHub Enterprise.
 - The deploy job must already be waiting. If it is not, the log has a warning. Approve the environment on GitHub, or re-run the handler.
 
 ## A tag does not start a workflow
@@ -61,7 +77,7 @@ GitHub does not start workflows for tags created with `GITHUB_TOKEN`. Use [Flow 
 
 ## Rate limits
 
-The action waits and retries up to 5 times when GitHub limits it. If that is not enough, use a GitHub App token, which has its own limit.
+The action waits and retries up to 5 times when GitHub limits it. If that is not enough, use a GitHub App token, which has its own limit. `GITHUB_TOKEN` has 1,000 calls an hour for the whole repository, and each job in [blocking mode](EXAMPLES.md#blocking) uses some every minute.
 
 ## Get help
 

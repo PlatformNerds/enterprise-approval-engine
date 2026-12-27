@@ -102,7 +102,7 @@ Approvers comment `/approve` on the sub-issue. Closing it then completes the sta
 | `protection.require_approval_comment` | `true` | Count only comments. With `false`, an approver who closes the sub-issue approves it. **That includes merging a pull request that says "closes #12".** |
 | `protection.prevent_parent_close` | `false` | Reopen the request if it is closed while pending. It can still be denied. |
 
-This needs two more workflows: [handle-sub-issue.yml](../examples/workflows/handle-sub-issue.yml), and [handle-issue-close.yml](../examples/workflows/handle-issue-close.yml) for `prevent_parent_close`.
+The [example handlers](EXAMPLES.md) process sub-issues too. If you write your own, let all jobs that handle votes and sub-issues share one `concurrency` group, because a request and its sub-issues share one state.
 
 ## Release contents
 
@@ -144,4 +144,16 @@ workflows:
 
 `auto_create` creates the next branch, label or milestone once the pipeline is approved. It does not open the next request, because an approval covers one commit and the next release does not have one yet.
 
-The lists are only information for approvers. **What is approved is the commit shown in the issue**, whatever the strategy, so run the request workflow from the branch or tag you want to release.
+The branch, label or milestone is only removed or closed after the release was tagged. If tagging fails, nothing is cleaned up. A release branch that has moved on since the request is kept.
+
+## Which commit is approved
+
+The lists above are only information for approvers. **What is approved is the commit shown in the issue:**
+
+1. the `ref` input, if there is one: a branch, a tag or a full commit SHA
+2. otherwise the head of the release branch, with `release_strategy.type: branch`
+3. otherwise the commit the workflow runs on
+
+Always run the request workflow from the default branch, and name another branch with `ref`. The `approval-engine` environment should accept only the default branch, so a run from a release branch can't read the signing key. Allowing `release/*` there would give the key to everyone who can push such a branch.
+
+A commit SHA must be on the default branch or the head of another branch. GitHub also finds commits of forks through this repository, and the action refuses those.

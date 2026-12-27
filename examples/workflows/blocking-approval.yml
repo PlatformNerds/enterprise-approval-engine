@@ -1,8 +1,12 @@
 # Requests approval and keeps the job running until somebody approves.
 #
-# This needs no comment handler, as long as the workflow in approvals.yml is not
-# a pipeline and creates no tag. The waiting job uses runner minutes, and GitHub
-# stops a job after 6 hours; use Flow A or B for longer waits.
+# COST: the waiting job is billed. In a private repository, waiting 4 hours uses
+# 240 minutes on a GitHub-hosted runner. GitHub stops such a job after 6 hours.
+# Flow B waits for free, and for as long as you like.
+#
+# This needs no handler, as long as the workflow in approvals.yml is not a
+# pipeline and creates no tag. Without a handler, on_approved and on_denied do
+# nothing, and the issue stays open as pending; add handle-approvals.yml for them.
 name: Deploy with Blocking Approval
 
 on:
@@ -18,10 +22,10 @@ permissions: {}
 jobs:
   approval:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    # The signing key is an environment secret, and the environment only accepts
-    # the default branch. A repository secret could be read by anyone who can push
-    # a branch with a workflow in it.
+    timeout-minutes: 250
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
     environment:
       name: approval-engine
       deployment: false
@@ -31,23 +35,24 @@ jobs:
     outputs:
       version: ${{ steps.wait.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: request
           workflow: change-gate
           version: ${{ inputs.version }}
+          environment: production
           token: ${{ github.token }}
           state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
+      # Don't use a GitHub App token here: it expires after an hour. Without one,
+      # the policy can't name teams.
       - id: wait
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: check
           issue_number: ${{ steps.request.outputs.issue_number }}
+          environment: production
           wait: true
           timeout: 4h
           require_approved: true

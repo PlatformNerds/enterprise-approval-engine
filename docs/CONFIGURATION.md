@@ -1,6 +1,6 @@
 # Configuration
 
-The config lives in `.github/approvals.yml`. Unknown keys, undefined policies and settings that contradict each other are errors, so a typo cannot quietly weaken a policy.
+The config lives in `.github/approvals.yml`. **The action always reads it from the default branch**, through the API, and never from the checkout. So changes only take effect once they are merged, also for requests that are already open, and the job needs `contents: read`. Unknown keys, undefined policies and settings that contradict each other are errors, so a typo cannot quietly weaken a policy.
 
 For completion and checks in your editor, put this on the first line:
 
@@ -11,6 +11,7 @@ For completion and checks in your editor, put this on the first line:
 - [Defaults](#defaults)
 - [Policies](#policies)
 - [Workflows](#workflows)
+- [Requests from bots](#requests-from-bots)
 - [Evidence](#evidence)
 - [Tags](#tags)
 - [Issue templates](#issue-templates)
@@ -140,6 +141,7 @@ workflows:
 | `environment` | The only environment that can be requested with this workflow. Set it: it stops an approval under a lenient workflow from being used for production. |
 | `timeout` | Overrides `defaults.timeout` |
 | `description` | Shown in the issue |
+| `allow_bot_requestor` | Accept [requests from bots](#requests-from-bots). Default `false`. |
 | `required_evidence` | Names of [evidence](#evidence) that every request must attach |
 
 Each entry in `require` has either a `policy` or a list of `approvers`. `min_approvals` and `require_all` override the policy, unless it uses `from`.
@@ -171,7 +173,17 @@ Each entry in `require` has either a `policy` or a list of `approvers`. `min_app
 | `comment` | all | Supports `{{version}}`, `{{environment}}`, `{{workflow}}`, `{{approvers}}`, `{{satisfied_group}}`, `{{denier}}` and `{{tag}}` |
 | `delete_tag` | `on_closed` | Delete the tag of a pipeline that is closed before every stage is approved. Tags of approved requests are never deleted. |
 
-`on_closed` needs the [handle-issue-close.yml](../examples/workflows/handle-issue-close.yml) workflow.
+## Requests from bots
+
+People can't approve what they requested. That only works if the action knows who made the request. So it refuses runs that hide the person:
+
+- runs started by a bot or an app, for example with `gh workflow run` and `GITHUB_TOKEN`, through `repository_dispatch`, or re-run by a bot
+- runs on a `schedule`
+- runs after such a run, or after a chain of them (`workflow_run`)
+
+If an automated release has to make requests, set `allow_bot_requestor: true` on that workflow. **Everyone who can start the automation can then approve the result**, so ask for at least two approvals. People who are known are still left out: whoever re-ran the job, for example.
+
+The check is off with `allow_self_approval: true`. It can't recognize an ordinary user account that is used for automation.
 
 ## Evidence
 
@@ -228,11 +240,13 @@ workflows:
 |-----|---------|-------------|
 | `enabled` | `false` | Create a tag. Same as `create_tag`. |
 | `start_version` | | First version, which also enables tagging. `v1.0.0` gives tags with a `v`, `1.0.0` without. |
-| `prefix` | from `start_version`, else `v` | Version prefix |
+| `prefix` | from `start_version`, else `v` | Put before the version, for example `release-` or `v`. Leave it out of `start_version`, which must be a semantic version, with or without a `v`. |
 | `auto_increment` | | If a request has no version, use the latest tag and increase its `major`, `minor` or `patch` part |
 | `env_prefix` | | Put before the version. The example creates `dev-0.1.0`, `dev-0.1.1` and so on. |
 
 A workflow that creates tags needs a semantic version, unless it sets `start_version` or `auto_increment`.
+
+With `auto_increment`, the version in the issue is a plan. If somebody else creates that tag before the request is approved, the action takes the next free version, tags the approved commit with it and says so in the issue. A version that was given in the request never changes.
 
 ## Issue templates
 
@@ -288,4 +302,4 @@ The action reads `<repository>_approvals.yml` from the root of the central repos
 
 `GITHUB_TOKEN` can only read other repositories if they are public, so a private config needs a [GitHub App token](TEAM_SUPPORT.md) with access to both repositories.
 
-If there is no config, or the token cannot read it, the action fails. With `config_local_fallback: true` it uses `config_path` when the central repository is readable but has no config file. The repository can then set its own policy, so only use that while migrating.
+If there is no config, or the token cannot read it, the action fails. With `config_local_fallback: true` it uses `config_path` from the default branch of this repository when the central repository is readable but has no config file. The repository can then set its own policy, so only use that while migrating.
