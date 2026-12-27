@@ -17,17 +17,23 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/action"
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/fakegithub"
 )
 
@@ -723,6 +729,118 @@ func TestReview12_ATeamOfJustTheRequestorBlocksRequireAll(t *testing.T) {
 	assert.Equal(t, "pending", w.vote(n, "lead", "approve")["status"])
 	w.gh.Teams["acme/security"] = []string{"carol", "sam"}
 	assert.Equal(t, "approved", w.vote(n, "sam", "approve")["status"], "people named directly are only left out")
+}
+
+// raced runs an operation, with something else happening just before its first
+// request that matches.
+func (w *world) raced(method, suffix string, meanwhile func(), op func(extra ...string) (outputs, error)) (outputs, error) {
+	w.t.Helper()
+	target, err := url.Parse(w.gh.URL)
+	require.NoError(w.t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == method && strings.HasSuffix(r.URL.Path, suffix) {
+			once.Do(meanwhile)
+		}
+		proxy.ServeHTTP(rw, r)
+	}))
+	defer srv.Close()
+	return op("GITHUB_SERVER_URL="+srv.URL, "GITHUB_API_URL="+srv.URL+"/api/v3")
+}
+
+func TestReview5_AConcurrentDenialWins(t *testing.T) {
+	const config = "policies: {p: {approvers: [alice, bob], min_approvals: 1}}\nworkflows: {w: {approval_mode: %s, on_approved: {close_issue: true}, pipeline: {stages: [%s]}}}\n"
+	for name, tc := range map[string]struct{ mode, stages string }{
+		"last stage, sub-issue":    {"sub_issues", "{name: prod, policy: p, create_tag: true}"},
+		"last stage, comment":      {"comments", "{name: prod, policy: p, create_tag: true}"},
+		"earlier stage, sub-issue": {"sub_issues", "{name: dev, policy: p, create_tag: true}, {name: prod, policy: p}"},
+		"earlier stage, comment":   {"comments", "{name: dev, policy: p, create_tag: true}, {name: prod, policy: p}"},
+	} {
+		for when, saved := range map[string]bool{"posted": false, "posted and saved": true} {
+			t.Run(name+", "+when, func(t *testing.T) {
+				w := newWorld(t, fmt.Sprintf(config, tc.mode, tc.stages))
+				n := w.request("version=v1.0.0")
+				deny := func() {
+					id := w.gh.AddComment(n, "bob", "/deny")
+					if !saved {
+						return
+					}
+					// What the denial's own job stores, right after this job
+					// looked and right before it writes.
+					h := w.engine()
+					_, err := h.ProcessComment(context.Background(), action.ProcessCommentInput{IssueNumber: n, CommentID: id})
+					assert.NoError(t, err)
+				}
+				out, err := w.raced("PATCH", fmt.Sprintf("/issues/%d", n), deny, func(extra ...string) (outputs, error) {
+					if tc.mode == "comments" {
+						return w.comment(n, "alice", "approve", extra...)
+					}
+					w.gh.AddComment(2, "alice", "approve")
+					return w.setState("process-sub-issue-close", 2, "closed", "alice", extra...)
+				})
+				require.NoError(t, err)
+				assert.Equal(t, "denied", out["status"])
+				assert.Equal(t, "bob", out["denier"])
+				assert.Zero(t, w.gh.TagCount())
+				out, err = w.check(n)
+				require.NoError(t, err)
+				assert.Equal(t, "denied", out["status"])
+			})
+		}
+	}
+}
+
+func TestReview5_ClosingDuringTheApprovalCancelsIt(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	out, err := w.raced("PATCH", fmt.Sprintf("/issues/%d", n), func() { w.gh.SetState(n, "closed", "carol") }, func(extra ...string) (outputs, error) {
+		return w.comment(n, "alice", "approve", extra...)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", out["status"])
+	assert.Zero(t, w.gh.TagCount())
+}
+
+func TestReview5_AnUnconfirmedApprovalIsWithdrawn(t *testing.T) {
+	w := newWorld(t, simple)
+	n := w.request("version=v1.0.0")
+	id := w.gh.AddComment(n, "alice", "approve")
+	breakComments := func() {
+		w.gh.Lock()
+		defer w.gh.Unlock()
+		w.gh.Fail["GET /comments"] = 502
+	}
+	_, err := w.raced("PATCH", fmt.Sprintf("/issues/%d", n), breakComments, func(extra ...string) (outputs, error) {
+		return w.handle(n, id, "alice", "approve", extra...)
+	})
+	require.ErrorContains(t, err, "could not confirm")
+	assert.Zero(t, w.gh.TagCount())
+	delete(w.gh.Fail, "GET /comments")
+	out, err := w.check(n)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", out["status"])
+	out, err = w.handle(n, id, "alice", "approve")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+}
+
+// engine returns a handler that talks to GitHub directly, for the work of
+// another job.
+func (w *world) engine() *action.Handler {
+	w.t.Helper()
+	for _, k := range []string{"GITHUB_REPOSITORY", "INPUT_TOKEN"} {
+		w.t.Setenv(k, w.env[k])
+	}
+	defer func(server, api string) {
+		w.t.Setenv("GITHUB_SERVER_URL", server)
+		w.t.Setenv("GITHUB_API_URL", api)
+	}(os.Getenv("GITHUB_SERVER_URL"), os.Getenv("GITHUB_API_URL"))
+	w.t.Setenv("GITHUB_SERVER_URL", w.gh.URL)
+	w.t.Setenv("GITHUB_API_URL", w.gh.URL+"/api/v3")
+	h, err := action.NewHandler(context.Background(), action.HandlerOptions{ConfigPath: ".github/approvals.yml", SigningKey: signingKey})
+	require.NoError(w.t, err)
+	return h
 }
 
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {

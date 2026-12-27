@@ -229,13 +229,17 @@ func (h *Handler) write(ctx context.Context, r *request, visible string) error {
 		return err
 	}
 	if markerOf(current.Body) != markerOf(r.issue.Body) {
-		return fmt.Errorf("issue #%d changed while it was being processed; re-run this job", r.issue.Number)
+		return errChanged(r.issue.Number)
 	}
 	if err := h.client.UpdateIssueBody(ctx, r.issue.Number, body); err != nil {
 		return err
 	}
 	r.issue.Body = body
 	return nil
+}
+
+func errChanged(issue int) error {
+	return fmt.Errorf("issue #%d changed while it was being processed; re-run this job", issue)
 }
 
 // markerOf returns everything from the state marker on. Comparing only this

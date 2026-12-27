@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,6 +106,13 @@ type PRInfo struct {
 type CommitInfo struct {
 	SHA     string `json:"sha"`
 	Message string `json:"message"` // First line only
+}
+
+// clone returns a copy that is not affected by changes to s.
+func (s *IssueState) clone() *IssueState {
+	c := *s
+	c.Done, c.StageHistory, c.SubIssues = slices.Clone(s.Done), slices.Clone(s.StageHistory), slices.Clone(s.SubIssues)
+	return &c
 }
 
 func (s *IssueState) isDone(step string) bool {

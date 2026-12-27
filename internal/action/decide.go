@@ -175,7 +175,7 @@ func (h *Handler) complete(ctx context.Context, r *request, status string, decis
 
 func (h *Handler) approve(ctx context.Context, r *request, result *approval.ApprovalResult, decisionID int64, env EnvironmentApproval) (*Result, error) {
 	s, w := r.state, r.workflow
-	stage := r.stageName()
+	stage, before := r.stageName(), s.clone()
 
 	final, wantsTag := true, w.OnApproved.CreateTag || w.OnApproved.Tagging.IsEnabled()
 	var messages []string
@@ -208,6 +208,9 @@ func (h *Handler) approve(ctx context.Context, r *request, result *approval.Appr
 		if err := h.complete(ctx, r, statusApproved, decisionID, result); err != nil {
 			return nil, err
 		}
+		if res, err := h.confirm(ctx, r, before, env); res != nil || err != nil {
+			return res, err
+		}
 		for _, m := range messages {
 			h.comment(ctx, r.issue.Number, m)
 		}
@@ -232,10 +235,62 @@ func (h *Handler) approve(ctx context.Context, r *request, result *approval.Appr
 	if err := h.save(ctx, r, nil); err != nil {
 		return nil, err
 	}
+	if res, err := h.confirm(ctx, r, before, env); res != nil || err != nil {
+		return res, err
+	}
 	err = h.finish(ctx, r, env)
 	res := r.result(statusPending, fmt.Sprintf("Stage %s approved; waiting for %s.", stage, next.Name))
 	res.StageName, res.NextStage = stage, next.Name
 	return res, err
+}
+
+// confirm looks once more at a request whose approval was just saved, before
+// anything is done about it. GitHub can't update an issue only if it is
+// unchanged, so a denial that another job handled at the same moment may just
+// have been overwritten. Its comment is still there, though. It returns nil if
+// the approval stands.
+func (h *Handler) confirm(ctx context.Context, r *request, before *IssueState, env EnvironmentApproval) (*Result, error) {
+	res, err := h.contradiction(ctx, r, before, env)
+	if err == nil || res != nil { // With both, a follow-up of the denial failed
+		return res, err
+	}
+	// Without this, re-running the job would take the approval as confirmed.
+	r.state = before
+	if undo := h.save(ctx, r, nil); undo != nil {
+		err = fmt.Errorf("%w (and the approval could not be withdrawn: %w)", err, undo)
+	}
+	return nil, fmt.Errorf("could not confirm the approval; re-run this job: %w", err)
+}
+
+func (h *Handler) contradiction(ctx context.Context, r *request, before *IssueState, env EnvironmentApproval) (*Result, error) {
+	current, err := h.client.GetIssue(ctx, r.issue.Number)
+	if err != nil {
+		return nil, err
+	}
+	if markerOf(current.Body) != markerOf(r.issue.Body) {
+		return nil, errChanged(r.issue.Number)
+	}
+	req, err := h.votes(ctx, &request{issue: r.issue, state: before, workflow: r.workflow})
+	if err != nil {
+		return nil, err
+	}
+	engine, _ := h.engine(r.workflow, teamResolver{ctx, h})
+	result, err := engine.Evaluate(req)
+	if err != nil {
+		return nil, err
+	}
+	if result.Denial != nil {
+		r.state = before
+		return h.apply(ctx, r, result, result.Denial.CommentID, env)
+	}
+	if !current.IsOpen() && !r.workflow.SubIssueSettings.PreventsParentClose() {
+		r.state = before
+		if err := h.complete(ctx, r, statusCancelled, 0, nil); err != nil {
+			return nil, err
+		}
+		return r.result(statusCancelled, "The issue was closed while it was being approved."), nil
+	}
+	return nil, nil
 }
 
 func (h *Handler) nextStageMessage(s *IssueState, next config.PipelineStage) string {
