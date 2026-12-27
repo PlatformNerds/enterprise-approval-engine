@@ -136,3 +136,13 @@ func TestTimeoutZeroMeansForever(t *testing.T) {
 		t.Errorf("timeout = %v, want 0", got)
 	}
 }
+
+func TestStartVersionMustBeAVersion(t *testing.T) {
+	for tagging, ok := range map[string]bool{
+		"start_version: v1.0.0": true, "start_version: 1.0.0-rc.1": true, "start_version: release-1.0.0, prefix: release-": true,
+		"start_version: release-1.0.0": false, "start_version: v1": false, "start_version: next": false,
+	} {
+		_, err := Parse([]byte("version: 1\npolicies: {p: {approvers: [a]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {tagging: {" + tagging + "}}}}"))
+		assert.Equal(t, ok, err == nil, "%s: %v", tagging, err)
+	}
+}

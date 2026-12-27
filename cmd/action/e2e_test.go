@@ -580,6 +580,47 @@ func TestReview3_ACheckoutIsNotThePolicy(t *testing.T) {
 	assert.Zero(t, w.gh.TagCount())
 }
 
+func TestReview4_CustomPrefixes(t *testing.T) {
+	const config = "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}], on_approved: {tagging: {%s}}}}\n"
+	for name, tc := range map[string]struct {
+		tagging, version string
+		tags             []string
+		tag, wantVersion string
+	}{
+		"first":                    {"start_version: '1.0.0', prefix: release-, auto_increment: patch", "", nil, "release-1.0.0", "1.0.0"},
+		"next":                     {"start_version: '1.0.0', prefix: release-, auto_increment: patch", "", []string{"release-1.4.0", "1.9.0", "v9.0.0"}, "release-1.4.1", "1.4.1"},
+		"prefix in start_version":  {"start_version: release-2.0.0, prefix: release-", "", nil, "release-2.0.0", "2.0.0"},
+		"prefix that ends in v":    {"enabled: true, prefix: app-v, auto_increment: minor", "", []string{"app-v1.4.0"}, "app-v1.5.0", "1.5.0"},
+		"environment prefix":       {"start_version: v1.0.0, env_prefix: dev-, auto_increment: patch", "", []string{"dev-v1.0.0", "v3.0.0"}, "dev-v1.0.1", "v1.0.1"},
+		"both prefixes":            {"enabled: true, prefix: rel/, env_prefix: dev-, auto_increment: major", "", []string{"dev-rel/1.2.3"}, "dev-rel/2.0.0", "2.0.0"},
+		"plain":                    {"start_version: '1.0.0', auto_increment: patch", "", []string{"1.0.0"}, "1.0.1", "1.0.1"},
+		"default":                  {"enabled: true, auto_increment: patch", "", []string{"v1.0.0"}, "v1.0.1", "v1.0.1"},
+		"given as a number":        {"enabled: true, prefix: release-", "1.4.0", nil, "release-1.4.0", "1.4.0"},
+		"given with a v":           {"enabled: true, prefix: release-", "v1.4.0", nil, "release-1.4.0", "v1.4.0"},
+		"given as a tag":           {"enabled: true, prefix: release-", "release-1.4.0", nil, "release-1.4.0", "release-1.4.0"},
+		"given as a tag, with env": {"enabled: true, env_prefix: dev-", "dev-v1.4.0", nil, "dev-v1.4.0", "dev-v1.4.0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, fmt.Sprintf(config, tc.tagging))
+			for _, tag := range tc.tags {
+				w.gh.Tags[tag] = fakegithub.HeadSHA
+			}
+			out := w.vote(w.request("version="+tc.version), "alice", "approve")
+			assert.Equal(t, "approved", out["status"])
+			assert.Equal(t, tc.tag, out["tag"])
+			assert.Equal(t, tc.wantVersion, out["version"])
+			assert.Equal(t, requestedSHA, w.gh.Tag(tc.tag))
+		})
+	}
+}
+
+func TestReview4_ReleaseContentsFollowThePrefix(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {on_approved: {tagging: {enabled: true, prefix: release-}}, pipeline: {track_commits: true, stages: [{name: prod, policy: p}]}}}\n")
+	w.gh.Tags = map[string]string{"release-1.4.0": requestedSHA, "release-2.0.0": requestedSHA, "v1.4.5": requestedSHA}
+	w.request("version=1.5.0")
+	assert.Equal(t, []string{"release-1.4.0..." + requestedSHA}, w.gh.Compared)
+}
+
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")

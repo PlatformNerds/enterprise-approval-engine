@@ -153,8 +153,8 @@ func TestGetLatestTagWithPrefix_UsesSemverOrder(t *testing.T) {
 
 func TestGetPreviousTag(t *testing.T) {
 	c := testClient(t, tagServer("v1.9.0", "v1.10.0", "v2.0.0", "1.9.5"))
-	for version, want := range map[string]string{"v2.0.0": "v1.10.0", "1.10.0": "1.9.5", "v9.0.0": "v2.0.0", "": "v2.0.0", "v0.1.0": ""} {
-		got, err := c.GetPreviousTag(context.Background(), version)
+	for version, want := range map[string]string{"2.0.0": "v1.10.0", "1.10.0": "1.9.5", "9.0.0": "v2.0.0", "": "v2.0.0", "0.1.0": ""} {
+		got, err := c.GetPreviousTag(context.Background(), version, "v", "")
 		require.NoError(t, err)
 		assert.Equal(t, want, got, "version %q", version)
 	}

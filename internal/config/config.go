@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -243,6 +244,11 @@ func (c *Config) validateWorkflow(name string, w *Workflow) error {
 	case "", "major", "minor", "patch":
 	default:
 		return fail("has invalid tagging.auto_increment %q (must be major, minor or patch)", w.OnApproved.Tagging.AutoIncrement)
+	}
+	if t := w.OnApproved.Tagging; t.StartVersion != "" {
+		if _, err := semver.StrictNewVersion(t.GetStartVersion()); err != nil {
+			return fail("has invalid tagging.start_version %q (must be like v1.0.0 or 1.0.0; put any other prefix in tagging.prefix)", t.StartVersion)
+		}
 	}
 	if w.Issue.Body != "" && w.Issue.BodyFile != "" {
 		return fail("cannot set both issue.body and issue.body_file")

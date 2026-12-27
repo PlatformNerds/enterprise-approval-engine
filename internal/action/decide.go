@@ -266,19 +266,20 @@ func (h *Handler) skipAutoStages(s *IssueState, p *config.PipelineConfig) (creat
 func (h *Handler) planTag(ctx context.Context, w *config.Workflow, s *IssueState) error {
 	tagging := w.OnApproved.Tagging
 	if s.Version == "" {
-		s.Version = tagging.GetPrefix() + tagging.GetStartVersion()
+		number := tagging.GetStartVersion()
 		if tagging.AutoIncrement != "" {
-			latest, err := h.client.GetLatestTagWithPrefix(ctx, tagging.EnvPrefix+tagging.GetPrefix())
+			latest, err := h.client.GetLatestTagWithPrefix(ctx, tagging.TagPrefix())
 			if err != nil {
 				return err
 			}
 			if latest != "" {
-				s.Version, err = semver.NextVersion(strings.TrimPrefix(latest, tagging.EnvPrefix), tagging.AutoIncrement)
+				number, err = semver.NextVersion(strings.TrimPrefix(latest, tagging.TagPrefix()), tagging.AutoIncrement)
 				if err != nil {
 					return fmt.Errorf("cannot work out the version after tag %s: %w", latest, err)
 				}
 			}
 		}
+		s.Version = tagging.FormatVersion(number)
 	}
 	tag := tagging.FormatTag(s.Version)
 	if err := h.tagIsFree(ctx, tag); err != nil {

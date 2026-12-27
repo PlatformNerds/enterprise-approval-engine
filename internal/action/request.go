@@ -53,7 +53,7 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	}
 	var announcements []string
 	if workflow.IsPipeline() {
-		if err := h.addReleaseContents(ctx, state, workflow.Pipeline); err != nil {
+		if err := h.addReleaseContents(ctx, state, workflow); err != nil {
 			return nil, err
 		}
 		state.Pipeline = stageNames(workflow)
@@ -174,8 +174,9 @@ func (h *Handler) newState(w *config.Workflow, input RequestInput) (*IssueState,
 // checkVersion rejects versions that could not be tagged later, while the
 // requestor is still there to fix them.
 func (h *Handler) checkVersion(ctx context.Context, w *config.Workflow, s *IssueState) error {
+	tagging := w.OnApproved.Tagging
 	if s.Version != "" && h.config.Semver.Validate {
-		if err := semver.ValidateWithOptions(s.Version, h.config.Semver.AllowPrerelease); err != nil {
+		if err := semver.ValidateWithOptions(tagging.Number(s.Version), h.config.Semver.AllowPrerelease); err != nil {
 			return fmt.Errorf("invalid version: %w", err)
 		}
 	}
@@ -185,14 +186,13 @@ func (h *Handler) checkVersion(ctx context.Context, w *config.Workflow, s *Issue
 	if !w.CreatesTag() {
 		return nil
 	}
-	tagging := w.OnApproved.Tagging
 	if s.Version == "" {
 		if tagging.AutoIncrement == "" && tagging.StartVersion == "" {
 			return fmt.Errorf("workflow %q creates a tag, so it needs a version (or tagging.auto_increment)", s.Workflow)
 		}
 		return nil
 	}
-	if err := semver.Validate(s.Version); err != nil {
+	if err := semver.Validate(tagging.Number(s.Version)); err != nil {
 		return fmt.Errorf("workflow %q creates a tag: %w", s.Workflow, err)
 	}
 	return h.tagIsFree(ctx, tagging.FormatTag(s.Version))

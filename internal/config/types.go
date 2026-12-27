@@ -444,8 +444,8 @@ type TaggingConfig struct {
 // IsEnabled returns true if tagging is enabled for this workflow.
 func (t TaggingConfig) IsEnabled() bool { return t.Enabled || t.StartVersion != "" }
 
-// GetPrefix returns the version prefix (e.g., "v" or "").
-// Inferred from StartVersion if not explicitly set.
+// GetPrefix returns what goes between EnvPrefix and the version number: Prefix
+// if it is set, otherwise "v" or "", like StartVersion.
 func (t TaggingConfig) GetPrefix() string {
 	if t.Prefix != "" {
 		return t.Prefix
@@ -456,18 +456,39 @@ func (t TaggingConfig) GetPrefix() string {
 	return "v"
 }
 
-// GetStartVersion returns the starting version without prefix.
+// TagPrefix returns everything that goes before the version number in a tag.
+func (t TaggingConfig) TagPrefix() string { return t.EnvPrefix + t.GetPrefix() }
+
+// GetStartVersion returns the first version number, without a prefix.
 func (t TaggingConfig) GetStartVersion() string {
 	if t.StartVersion == "" {
 		return "0.0.0"
 	}
-	return trimV(t.StartVersion)
+	return t.Number(t.StartVersion)
 }
 
-// FormatTag formats a version number as a complete tag.
-func (t TaggingConfig) FormatTag(version string) string {
-	return t.EnvPrefix + t.GetPrefix() + trimV(version)
+// Number returns the version number in a version or tag: 1.2.3 for 1.2.3,
+// v1.2.3 and, with prefix "release-", release-1.2.3.
+func (t TaggingConfig) Number(version string) string {
+	for _, prefix := range []string{t.TagPrefix(), t.GetPrefix()} {
+		if number, ok := strings.CutPrefix(version, prefix); ok && prefix != "" {
+			return number
+		}
+	}
+	return trimV(version)
 }
+
+// FormatVersion returns how to show a version number: with a v if tags have
+// one, and otherwise without the prefix.
+func (t TaggingConfig) FormatVersion(number string) string {
+	if p := t.GetPrefix(); p == "v" || p == "V" {
+		return p + number
+	}
+	return number
+}
+
+// FormatTag returns the tag for a version, whatever prefix it was given with.
+func (t TaggingConfig) FormatTag(version string) string { return t.TagPrefix() + t.Number(version) }
 
 func trimV(s string) string {
 	if s != "" && (s[0] == 'v' || s[0] == 'V') {

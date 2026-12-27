@@ -101,26 +101,31 @@ func (c *Client) GetLatestTagWithPrefix(ctx context.Context, prefix string) (str
 	return highestTag(names, prefix, nil), nil
 }
 
-// GetPreviousTag returns the highest semver tag below the given version. If
-// the version is empty or isn't semver, it returns the highest semver tag.
-// Tags with and without a "v" are both considered.
-func (c *Client) GetPreviousTag(ctx context.Context, version string) (string, error) {
+// GetPreviousTag returns the highest semver tag below the given version number,
+// among tags with any of the prefixes. If the version isn't semver, it returns
+// the highest one.
+func (c *Client) GetPreviousTag(ctx context.Context, version string, prefixes ...string) (string, error) {
 	names, err := c.listTagNames(ctx)
 	if err != nil {
 		return "", err
 	}
-	below, err := mmsemver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	below, err := mmsemver.StrictNewVersion(version)
 	if err != nil {
 		below = nil
 	}
-	withV, bare := highestTag(names, "v", below), highestTag(names, "", below)
-	if withV == "" || bare == "" {
-		return withV + bare, nil
+	var best *mmsemver.Version
+	var bestName string
+	for _, prefix := range prefixes {
+		name := highestTag(names, prefix, below)
+		if name == "" {
+			continue
+		}
+		v := mmsemver.MustParse(strings.TrimPrefix(name, prefix))
+		if best == nil || v.GreaterThan(best) {
+			best, bestName = v, name
+		}
 	}
-	if mmsemver.MustParse(withV).LessThan(mmsemver.MustParse(bare)) {
-		return bare, nil
-	}
-	return withV, nil
+	return bestName, nil
 }
 
 func highestTag(names []string, prefix string, below *mmsemver.Version) string {

@@ -21,10 +21,19 @@ type releaseTracker struct {
 	version  string
 }
 
+// tagPrefixes returns what may go before the version in the tags of a workflow.
+func tagPrefixes(w *config.Workflow) []string {
+	if prefix := w.OnApproved.Tagging.TagPrefix(); w.CreatesTag() && prefix != "v" && prefix != "" {
+		return []string{prefix}
+	}
+	return []string{"v", ""}
+}
+
 // addReleaseContents records what the release contains, as far as the pipeline
 // is configured to show it. Failures are returned: an empty list would tell
 // approvers that nothing changed.
-func (h *Handler) addReleaseContents(ctx context.Context, s *IssueState, p *config.PipelineConfig) error {
+func (h *Handler) addReleaseContents(ctx context.Context, s *IssueState, w *config.Workflow) error {
+	p := w.Pipeline
 	if !p.TrackPRs && !p.TrackCommits {
 		return nil
 	}
@@ -48,7 +57,7 @@ func (h *Handler) addReleaseContents(ctx context.Context, s *IssueState, p *conf
 			prs, err = h.client.GetPRsByMilestone(ctx, milestone)
 		}
 	default:
-		s.PreviousTag, err = h.client.GetPreviousTag(ctx, s.Version)
+		s.PreviousTag, err = h.client.GetPreviousTag(ctx, w.OnApproved.Tagging.Number(s.Version), tagPrefixes(w)...)
 		if err == nil && s.PreviousTag != "" {
 			commits, err = h.client.CompareCommits(ctx, s.PreviousTag, s.CommitSHA)
 		}
