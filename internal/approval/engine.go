@@ -135,23 +135,23 @@ func (e *Engine) tally(req *Request, approvers []string, minApprovals int, requi
 		return tally{}, err
 	}
 	if requireAll {
-		// "Everyone" must include every team that was named. An empty team
-		// would otherwise drop out of the requirement unnoticed.
+		// "Everyone" must include every team that was named. A team that is
+		// empty, or only has the requestor, would otherwise drop out of the
+		// requirement unnoticed. Requestors named themselves are just left out.
 		for _, a := range approvers {
 			members, err := e.expandApprovers([]string{a})
 			if err != nil {
 				return tally{}, err
+			}
+			if config.IsTeam(a) {
+				members = e.withoutRequestors(req, members)
 			}
 			if len(members) == 0 {
 				return tally{approvers: eligible}, nil
 			}
 		}
 	}
-	if !e.allowSelfApproval {
-		for _, requestor := range req.Requestors {
-			eligible = filterUser(eligible, requestor.Login)
-		}
-	}
+	eligible = e.withoutRequestors(req, eligible)
 
 	var counted []Person
 	var approved []string
@@ -174,6 +174,17 @@ func (e *Engine) tally(req *Request, approvers []string, minApprovals int, requi
 		approved:  approved,
 		satisfied: needed > 0 && len(approved) >= needed,
 	}, nil
+}
+
+// withoutRequestors removes the requestors, unless they may approve.
+func (e *Engine) withoutRequestors(req *Request, users []string) []string {
+	if e.allowSelfApproval {
+		return users
+	}
+	for _, requestor := range req.Requestors {
+		users = filterUser(users, requestor.Login)
+	}
+	return users
 }
 
 // evaluateAdvancedGroup evaluates a group with the advanced "from" format.

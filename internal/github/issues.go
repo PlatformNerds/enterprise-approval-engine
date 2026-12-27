@@ -25,6 +25,7 @@ type Issue struct {
 	ClosedBy string
 	// ClosedByID is the account ID of ClosedBy.
 	ClosedByID int64
+	ClosedAt   time.Time
 	// Repository is the "owner/repo" the issue lives in, when GitHub reports it.
 	Repository string
 }
@@ -223,6 +224,7 @@ func issueFromGitHub(issue *github.Issue) *Issue {
 		Labels:     labels,
 		ClosedBy:   issue.GetClosedBy().GetLogin(),
 		ClosedByID: issue.GetClosedBy().GetID(),
+		ClosedAt:   issue.GetClosedAt().Time,
 		Repository: repo,
 	}
 }

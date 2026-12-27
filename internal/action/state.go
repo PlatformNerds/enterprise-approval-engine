@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/approval"
@@ -61,6 +62,7 @@ type IssueState struct {
 	CurrentStage   int               `json:"current_stage,omitempty"`
 	StageStartedAt string            `json:"stage_started_at"`
 	AfterComment   int64             `json:"after_comment,omitempty"` // Approvals must be newer than this comment
+	OpenedAt       time.Time         `json:"opened_at,omitzero"`      // Closing a sub-issue only counts after this, by GitHub's clock
 	StageHistory   []StageCompletion `json:"stage_history,omitempty"`
 	SubIssues      []SubIssueInfo    `json:"sub_issues,omitempty"`
 

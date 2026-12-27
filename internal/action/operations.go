@@ -151,7 +151,8 @@ func (h *Handler) ProcessSubIssue(ctx context.Context, number int, env Environme
 		return ignored(r, "Stage %s is already approved.", info.Stage), nil
 	}
 
-	if stage == r.state.CurrentStage && !r.workflow.SubIssueSettings.RequiresApprovalComment() {
+	// Closing it before the stage began was not a vote for the stage.
+	if stage == r.state.CurrentStage && !r.workflow.SubIssueSettings.RequiresApprovalComment() && sub.ClosedAt.After(r.state.OpenedAt) {
 		if err := h.countCloser(ctx, r, info, approval.Person{Login: sub.ClosedBy, ID: sub.ClosedByID}); err != nil {
 			return nil, err
 		}

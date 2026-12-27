@@ -295,7 +295,7 @@ func (s *SubIssueSettings) GetBodyTemplate() string {
 	if s != nil && s.BodyTemplate != "" {
 		return s.BodyTemplate
 	}
-	approve := "Comment `approve`, then close this issue."
+	approve := "Comment `/approve`, then close this issue."
 	if !s.RequiresApprovalComment() {
 		approve = "Close this issue. Only close it if you mean to approve."
 	}

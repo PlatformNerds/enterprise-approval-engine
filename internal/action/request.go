@@ -183,6 +183,11 @@ func (h *Handler) checkVersion(ctx context.Context, w *config.Workflow, s *Issue
 	if s.Version == "" && w.IsPipeline() && w.Pipeline.ReleaseStrategy.GetType() != config.StrategyTag {
 		return fmt.Errorf("workflow %q needs a version for its %s release strategy", s.Workflow, w.Pipeline.ReleaseStrategy.GetType())
 	}
+	if w.IsPipeline() && w.Pipeline.ReleaseStrategy.IsAutoCreateEnabled() {
+		if err := semver.Validate(s.Version); err != nil {
+			return fmt.Errorf("workflow %q prepares the next release (auto_create), so it needs a version it can increment: %w", s.Workflow, err)
+		}
+	}
 	if !w.CreatesTag() {
 		return nil
 	}

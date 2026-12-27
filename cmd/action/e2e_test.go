@@ -682,6 +682,49 @@ func TestReview10_AGivenVersionIsNotReplaced(t *testing.T) {
 	assert.Equal(t, map[string]string{"v1.0.0": fakegithub.HeadSHA}, w.gh.Tags)
 }
 
+func TestReview12_AnEarlyCloseIsNotAVote(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice, bob], min_approvals: 1}}\nworkflows: {w: {approval_mode: sub_issues, "+
+		"sub_issue_settings: {protection: {require_approval_comment: false}}, pipeline: {stages: [{name: dev, policy: p}, {name: prod, policy: p, create_tag: true}]}}}\n")
+	w.request("version=v1.0.0")
+	w.gh.SetState(3, "closed", "alice") // before dev is approved; its job is still queued
+	_, err := w.setState("process-sub-issue-close", 2, "closed", "bob")
+	require.NoError(t, err)
+	out, err := w.run("process-sub-issue-close", map[string]any{"action": "closed", "issue": map[string]any{"number": 3}})
+	require.NoError(t, err)
+	assert.Equal(t, "pending", out["status"])
+	assert.Equal(t, "open", w.gh.Get(3).State)
+	out, err = w.setState("process-sub-issue-close", 3, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "approved", out["status"])
+}
+
+func TestReview12_SubIssuesSayWhatCounts(t *testing.T) {
+	w := newWorld(t, strings.Replace(subIssues, "sub_issue_settings: {}", "comment_settings: {require_slash_prefix: true}", 1))
+	w.request("version=v1.0.0")
+	command := regexp.MustCompile("Comment `([^`]+)`, then").FindStringSubmatch(w.gh.Get(2).Body)
+	require.NotNil(t, command)
+	w.gh.AddComment(2, "alice", command[1])
+	out, err := w.setState("process-sub-issue-close", 2, "closed", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, "prod", out["next_stage"])
+}
+
+func TestReview12_AutoCreateNeedsAVersionItCanIncrement(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {pipeline: {stages: [{name: prod, policy: p}], release_strategy: {type: label, auto_create: {enabled: true}}}}}\n")
+	_, err := w.run("request", nil, "workflow=w", "version=spring-release")
+	require.ErrorContains(t, err, "auto_create")
+	assert.Empty(t, w.gh.Issues)
+}
+
+func TestReview12_ATeamOfJustTheRequestorBlocksRequireAll(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: ['team:security', lead, carol], require_all: true}}\nworkflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}}}\n")
+	w.gh.Teams["acme/security"] = []string{"carol"}
+	n := w.request("version=v1.0.0")
+	assert.Equal(t, "pending", w.vote(n, "lead", "approve")["status"])
+	w.gh.Teams["acme/security"] = []string{"carol", "sam"}
+	assert.Equal(t, "approved", w.vote(n, "sam", "approve")["status"], "people named directly are only left out")
+}
+
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")

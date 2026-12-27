@@ -36,6 +36,7 @@ type Issue struct {
 	Number            int
 	Title, Body       string
 	State, ClosedBy   string
+	ClosedAt          time.Time
 	Labels, Assignees []string
 	Parent            int
 	Comments          []*Comment
@@ -70,6 +71,7 @@ type Server struct {
 	// act out a rename.
 	UserIDs map[string]int64
 
+	clock      time.Time
 	nextID     int64
 	tagObjects map[string]string
 }
@@ -89,11 +91,15 @@ func New() *Server {
 		Issues: map[int]*Issue{}, Tags: map[string]string{}, Branches: map[string]string{"main": HeadSHA},
 		Teams: map[string][]string{}, Files: map[string]map[string]string{}, Waiting: map[int64][]string{},
 		Reactions: map[int64][]string{}, Pulls: map[int]map[string]any{}, Milestone: map[string]string{},
-		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, UserIDs: map[string]int64{}, PageSize: 100, tagObjects: map[string]string{}, nextID: 1000,
+		Artifacts: map[int][]*Artifact{}, Fail: map[string]int{}, UserIDs: map[string]int64{}, PageSize: 100, tagObjects: map[string]string{}, nextID: 1000, clock: time.Now().UTC().Truncate(time.Second),
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
 }
+
+// tick returns the time of an event. Events are a second apart, as GitHub's
+// timestamps can't tell more.
+func (s *Server) tick() time.Time { s.clock = s.clock.Add(time.Second); return s.clock }
 
 func (s *Server) id() int64 { s.nextID++; return s.nextID }
 
@@ -105,7 +111,7 @@ func (s *Server) AddComment(issue int, user, body string) int64 {
 }
 
 func (s *Server) addComment(issue int, user, body string) *Comment {
-	now := time.Now().UTC().Truncate(time.Second)
+	now := s.tick()
 	c := &Comment{ID: s.id(), User: user, Body: body, Created: now, Updated: now}
 	s.Issues[issue].Comments = append(s.Issues[issue].Comments, c)
 	return c
@@ -142,7 +148,7 @@ func (s *Server) findComment(id int64) *Comment {
 func (s *Server) SetState(issue int, state, user string) {
 	s.Lock()
 	defer s.Unlock()
-	s.Issues[issue].State, s.Issues[issue].ClosedBy = state, user
+	s.Issues[issue].State, s.Issues[issue].ClosedBy, s.Issues[issue].ClosedAt = state, user, s.tick()
 }
 
 // SetBody replaces an issue's body, as anyone with write access can.
@@ -403,7 +409,7 @@ func (s *Server) issue(i *Issue) obj {
 		"repository_url": s.URL + "/api/v3/repos/" + Repo, "user": s.user("github-actions[bot]"),
 	}
 	if i.State == "closed" {
-		out["closed_by"] = s.user(i.ClosedBy)
+		out["closed_by"], out["closed_at"] = s.user(i.ClosedBy), i.ClosedAt
 	}
 	return out
 }
@@ -450,7 +456,7 @@ func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {
 				i.Title = v.(string)
 			}
 			if v := str(in, "state"); v != "" {
-				i.State, i.ClosedBy = v, "github-actions[bot]"
+				i.State, i.ClosedBy, i.ClosedAt = v, "github-actions[bot]", s.tick()
 			}
 		}
 		return 200, s.issue(i)

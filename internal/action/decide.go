@@ -226,7 +226,7 @@ func (h *Handler) approve(ctx context.Context, r *request, result *approval.Appr
 	if err != nil {
 		return nil, err
 	}
-	s.AfterComment = announcement.ID
+	s.AfterComment, s.OpenedAt = announcement.ID, announcement.CreatedAt
 	s.StageStartedAt = h.timestamp()
 	s.DecisionID = decisionID
 	if err := h.save(ctx, r, nil); err != nil {
@@ -534,7 +534,7 @@ func (h *Handler) rollback(ctx context.Context, r *request, stage int) error {
 	}
 	s.StageHistory = slices.DeleteFunc(s.StageHistory, func(c StageCompletion) bool { return reopened[c.Stage] })
 	s.CurrentStage = stage
-	s.AfterComment = announcement.ID
+	s.AfterComment, s.OpenedAt = announcement.ID, announcement.CreatedAt
 	s.StageStartedAt = h.timestamp()
 	s.DecisionID = 0
 	s.Approvers, s.SatisfiedGroup = nil, ""
