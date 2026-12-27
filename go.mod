@@ -1,4 +1,4 @@
-module github.com/jamengual/enterprise-approval-engine
+module github.com/PlatformNerds/enterprise-approval-engine
 
 go 1.24.0
 

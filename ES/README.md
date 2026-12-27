@@ -151,7 +151,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request
@@ -182,7 +182,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: process
         with:
           action: process-comment
@@ -903,7 +903,7 @@ jobs:
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # Usar el token de la aplicación para verificar membresía de equipo
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: process-comment
           issue_number: ${{ github.event.issue.number }}
@@ -1029,7 +1029,7 @@ jobs:
         with:
           fetch-depth: 0  # Necesario para la comparación de commits/PRs
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request
@@ -1529,7 +1529,7 @@ Extrae automáticamente issues de Jira de commits y nombres de ramas. La acción
 Solo proporciona `jira_base_url` para extraer claves de issues y mostrarlas como enlaces clicables:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     action: request
     workflow: production-deploy
@@ -1555,7 +1555,7 @@ Espero que esta traducción te sea útil. Si necesitas más ayuda, no dudes en p
 Aquí tienes la traducción del texto proporcionado al español natural:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     action: request
     workflow: production-deploy
@@ -1642,7 +1642,7 @@ sequenceDiagram
 Crea despliegues de GitHub para visibilidad en el panel de despliegues de GitHub. Esto funciona independientemente de la clave `environment:` en el YAML del flujo de trabajo.
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   id: approval
   with:
     action: request
@@ -1700,7 +1700,7 @@ flowchart LR
 Almacena configuraciones de aprobación en un repositorio compartido para una gestión centralizada de políticas:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     action: request
     workflow: production-deploy
@@ -1767,7 +1767,7 @@ jobs:
       issue_number: ${{ steps.request.outputs.issue_number }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: request
         with:
           action: request
@@ -1783,7 +1783,7 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: check
         with:
           action: check
@@ -1874,7 +1874,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: close
         with:
           action: close-issue
@@ -1928,7 +1928,7 @@ jobs:
         with:
           fetch-depth: 0  # Necesario para comparación de commits
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request
@@ -1983,7 +1983,7 @@ jobs:
           app-id: ${{ vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: process
         with:
           action: process-comment
@@ -2080,7 +2080,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: request
         with:
           action: request
@@ -2089,7 +2089,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           jira_base_url: https://mycompany.atlassian.net
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: check
         with:
           action: check
@@ -2132,7 +2132,7 @@ Valida tu configuración usando el esquema JSON:
 
 ```yaml
 # .github/approvals.yml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/jamengual/enterprise-approval-engine/main/schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json
 
 version: 1
 

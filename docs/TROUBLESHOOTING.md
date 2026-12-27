@@ -32,7 +32,7 @@ permissions:
 Default path is `.github/approvals.yml`. If using a custom path:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     config_path: .github/my-approvals.yml
 ```
@@ -59,7 +59,7 @@ workflows:
       - policy: approvers
 
 # In your workflow
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     workflow: production-deploy  # Must match exactly
 ```
@@ -132,7 +132,7 @@ The standard `GITHUB_TOKEN` cannot list team members. Use a GitHub App:
     app-id: ${{ vars.APP_ID }}
     private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     token: ${{ steps.app-token.outputs.token }}
 ```
@@ -210,7 +210,7 @@ The action automatically retries with exponential backoff:
 Use external config to avoid re-parsing:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     config_repo: myorg/.github  # Shared config repo
 ```
@@ -220,7 +220,7 @@ Use external config to avoid re-parsing:
 GitHub PATs have higher rate limits than `GITHUB_TOKEN`:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     token: ${{ secrets.PAT_TOKEN }}
 ```
@@ -234,7 +234,7 @@ GitHub PATs have higher rate limits than `GITHUB_TOKEN`:
 Add schema reference to your config:
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/jamengual/enterprise-approval-engine/main/schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json
 version: 1
 
 policies:
@@ -332,7 +332,7 @@ env:
 ### Check action outputs
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   id: approval
 
 - name: Debug outputs
@@ -347,7 +347,7 @@ env:
 
 If you're still stuck:
 
-1. Check the [GitHub Issues](https://github.com/jamengual/enterprise-approval-engine/issues) for similar problems
+1. Check the [GitHub Issues](https://github.com/PlatformNerds/enterprise-approval-engine/issues) for similar problems
 2. Open a new issue with:
    - Your `approvals.yml` configuration (redact sensitive info)
    - The workflow file

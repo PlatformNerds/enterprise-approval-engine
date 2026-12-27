@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/approval"
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
-	"github.com/jamengual/enterprise-approval-engine/internal/github"
-	"github.com/jamengual/enterprise-approval-engine/internal/semver"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/approval"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/github"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/semver"
 )
 
 // Handler handles action execution.

@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: close
         with:
           action: close-issue

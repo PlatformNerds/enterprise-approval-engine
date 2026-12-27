@@ -33,7 +33,7 @@ jobs:
 
       - name: Request Approval
         id: request
-        uses: jamengual/enterprise-approval-engine@v1
+        uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: request
           workflow: ${{ inputs.environment }}-deploy

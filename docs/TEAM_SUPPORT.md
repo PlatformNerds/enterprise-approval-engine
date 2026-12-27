@@ -124,7 +124,7 @@ jobs:
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # Use the app token for team membership checks
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: process-comment
           issue_number: ${{ github.event.issue.number }}
@@ -136,7 +136,7 @@ jobs:
 For the `request` action, an App token is only needed if you want to resolve team members for the issue assignees:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     action: request
     workflow: deploy

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/approval"
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/approval"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
 )
 
 // PipelineProcessor handles progressive deployment pipelines.

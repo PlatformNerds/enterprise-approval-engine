@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Request Approval
-        uses: jamengual/enterprise-approval-engine@v1
+        uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request

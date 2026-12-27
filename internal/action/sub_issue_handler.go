@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
-	"github.com/jamengual/enterprise-approval-engine/internal/github"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/github"
 )
 
 // SubIssueHandler handles sub-issue creation and processing.

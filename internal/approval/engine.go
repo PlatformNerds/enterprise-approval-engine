@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
 )
 
 // Engine evaluates approval status based on comments and configuration.

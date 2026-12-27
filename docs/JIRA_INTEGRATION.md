@@ -30,7 +30,7 @@ Two modes are available:
 Just provide `jira_base_url` to display issues as clickable links. No authentication required.
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     action: request
     workflow: production-deploy
@@ -52,7 +52,7 @@ The approval issue will include:
 Add credentials to fetch issue details and update Fix Versions:
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   with:
     action: request
     workflow: production-deploy
@@ -117,7 +117,7 @@ This runs during the `process-comment` action when status becomes `approved`.
 ### Using Outputs
 
 ```yaml
-- uses: jamengual/enterprise-approval-engine@v1
+- uses: PlatformNerds/enterprise-approval-engine@v1
   id: approval
   with:
     action: request

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
 )
 
 func TestGeneratePipelineTable(t *testing.T) {

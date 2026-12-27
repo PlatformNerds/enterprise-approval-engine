@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: validate-close
           issue_number: ${{ github.event.issue.number }}
@@ -269,7 +269,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: process-sub-issue-close
           issue_number: ${{ github.event.issue.number }}
@@ -493,7 +493,7 @@ jobs:
     environment: production  # Has required reviewers
     runs-on: ubuntu-latest
     steps:
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: record-approval  # Just record, don't gate
           workflow: deploy

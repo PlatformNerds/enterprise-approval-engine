@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/approval"
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/approval"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
 )
 
 func TestGenerateIssueBody(t *testing.T) {

@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: request
           workflow: deploy
@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: process-comment
           issue_number: ${{ github.event.issue.number }}
@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request
@@ -157,7 +157,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: process
         with:
           action: process-comment
@@ -197,7 +197,7 @@ jobs:
       issue_number: ${{ steps.request.outputs.issue_number }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: request
         with:
           action: request
@@ -213,7 +213,7 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: check
         with:
           action: check
@@ -321,7 +321,7 @@ jobs:
         with:
           fetch-depth: 0  # Needed for commit comparison
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request
@@ -378,7 +378,7 @@ jobs:
           app-id: ${{ vars.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: process
         with:
           action: process-comment
@@ -427,7 +427,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: request
         with:
           action: request
@@ -436,7 +436,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           jira_base_url: https://mycompany.atlassian.net
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: check
         with:
           action: check
@@ -488,7 +488,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: close
         with:
           action: close-issue

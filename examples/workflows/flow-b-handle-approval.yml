@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Process Approval Comment
-        uses: jamengual/enterprise-approval-engine@v1
+        uses: PlatformNerds/enterprise-approval-engine@v1
         id: process
         with:
           action: process-comment

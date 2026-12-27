@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/config"
-	"github.com/jamengual/enterprise-approval-engine/internal/github"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/github"
 )
 
 // ReleaseTracker fetches release candidates based on the configured strategy.

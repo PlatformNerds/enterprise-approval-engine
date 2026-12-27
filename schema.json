@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://raw.githubusercontent.com/jamengual/enterprise-approval-engine/main/schema.json",
+  "$id": "https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json",
   "title": "IssueOps Approvals Configuration",
   "description": "Configuration schema for IssueOps Approvals action",
   "type": "object",

@@ -411,7 +411,7 @@ Validate your configuration using the JSON schema:
 
 ```yaml
 # .github/approvals.yml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/jamengual/enterprise-approval-engine/main/schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json
 
 version: 1
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jamengual/enterprise-approval-engine/internal/action"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/action"
 )
 
 func main() {

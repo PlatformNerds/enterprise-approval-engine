@@ -103,7 +103,7 @@ jobs:
         with:
           fetch-depth: 0  # Needed for commit/PR comparison
 
-      - uses: jamengual/enterprise-approval-engine@v1
+      - uses: PlatformNerds/enterprise-approval-engine@v1
         id: approval
         with:
           action: request
