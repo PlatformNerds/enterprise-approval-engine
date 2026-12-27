@@ -55,6 +55,7 @@ type Server struct {
 	Files     map[string]map[string]string // repo -> path -> content
 	Waiting   map[int64][]string           // run -> environments waiting for approval
 	Approved  []string                     // "run/environment"
+	Rejected  []string                     // "run/environment"
 	Reactions map[int64][]string           // comment -> reactions
 	Commits   []map[string]any             // returned by every comparison
 	Compared  []string                     // base...head of comparisons
@@ -594,7 +595,12 @@ func (s *Server) actions(r *http.Request, rest []string, in obj) (int, any) {
 		var left []string
 		for i, name := range waiting {
 			if slices.Contains(in["environment_ids"].([]any), any(float64(i+1))) {
-				s.Approved = append(s.Approved, fmt.Sprintf("%d/%s", run, name))
+				entry := fmt.Sprintf("%d/%s", run, name)
+				if str(in, "state") == "approved" {
+					s.Approved = append(s.Approved, entry)
+				} else {
+					s.Rejected = append(s.Rejected, entry)
+				}
 			} else {
 				left = append(left, name)
 			}

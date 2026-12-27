@@ -70,7 +70,7 @@ inputs:
     default: 'false'
 
   approve_environment_deployment:
-    description: 'process-comment and process-sub-issue-close: also approve the environment that a tracked run is waiting for'
+    description: 'process-comment, process-sub-issue-close and close-issue: also approve the environment that a tracked run is waiting for, or reject it if the request is denied, expires or is closed'
     required: false
     default: 'false'
   environment_approval_token:

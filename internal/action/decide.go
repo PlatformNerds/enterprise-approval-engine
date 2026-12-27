@@ -288,7 +288,8 @@ func (h *Handler) contradiction(ctx context.Context, r *request, before *IssueSt
 		if err := h.complete(ctx, r, statusCancelled, 0, nil); err != nil {
 			return nil, err
 		}
-		return r.result(statusCancelled, "The issue was closed while it was being approved."), nil
+		err := h.finish(ctx, r, env)
+		return r.result(statusCancelled, "The issue was closed while it was being approved."), err
 	}
 	return nil, nil
 }
@@ -360,7 +361,8 @@ func (h *Handler) expand(text string, s *IssueState) string {
 // Side effects, as recorded in IssueState.Done.
 const (
 	stepTag         = "tag"
-	stepEnvironment = "environment"
+	stepEnvironment = "environment" // approved
+	stepReject      = "environment_rejected"
 	stepNextRelease = "next_release"
 	stepCleanup     = "cleanup"
 	stepSubIssues   = "sub_issues"
@@ -368,8 +370,8 @@ const (
 	stepClose       = "close"
 )
 
-// EnvironmentApproval says whether and how to also approve the environment
-// deployment that is waiting for the request.
+// EnvironmentApproval says whether and how to also approve (or reject) the
+// environment deployment that is waiting for the request.
 type EnvironmentApproval struct {
 	Enabled bool
 	Token   string // Token of a required reviewer; empty means the main token
@@ -401,7 +403,9 @@ func (h *Handler) finish(ctx context.Context, r *request, env EnvironmentApprova
 	var steps []step
 	steps = append(steps,
 		step{stepTag, s.Tag != "", always(func() error { return h.createTag(ctx, r) })},
-		step{stepEnvironment, approved && env.Enabled && s.PendingRunID > 0, func() (bool, error) { return h.approveEnvironment(ctx, r, env) }},
+		step{stepEnvironment, approved && env.Enabled && s.PendingRunID > 0, func() (bool, error) { return h.reviewEnvironment(ctx, r, env) }},
+		// Left alone, the run would wait for up to 30 days.
+		step{stepReject, !approved && s.Status != statusPending && env.Enabled && s.PendingRunID > 0, func() (bool, error) { return h.reviewEnvironment(ctx, r, env) }},
 	)
 	if approved && w.IsPipeline() {
 		tracker := releaseTracker{client: h.client, strategy: w.Pipeline.ReleaseStrategy, version: s.Version, commit: s.CommitSHA}
@@ -512,9 +516,9 @@ func (h *Handler) createNextTag(ctx context.Context, r *request) error {
 	return h.createTag(ctx, r)
 }
 
-// approveEnvironment approves the waiting deployment of the request's own
-// environment, and no other.
-func (h *Handler) approveEnvironment(ctx context.Context, r *request, env EnvironmentApproval) (bool, error) {
+// reviewEnvironment approves the waiting deployment of the request's own
+// environment, and no other. It rejects it if the request was not approved.
+func (h *Handler) reviewEnvironment(ctx context.Context, r *request, env EnvironmentApproval) (bool, error) {
 	client := h.client
 	if env.Token != "" {
 		var err error
@@ -522,10 +526,14 @@ func (h *Handler) approveEnvironment(ctx context.Context, r *request, env Enviro
 			return false, err
 		}
 	}
+	approve := r.state.Status == statusApproved
 	comment := fmt.Sprintf("Approved in issue #%d by %s", r.issue.Number, strings.Join(r.state.Approvers, ", "))
-	ok, err := client.ApproveEnvironmentDeployment(ctx, r.state.PendingRunID, r.state.Environment, comment)
+	if !approve {
+		comment = fmt.Sprintf("Request in issue #%d: %s", r.issue.Number, r.state.Status)
+	}
+	ok, err := client.ReviewDeployment(ctx, r.state.PendingRunID, r.state.Environment, approve, comment)
 	if err != nil {
-		return false, fmt.Errorf("could not approve the environment deployment (the token must belong to a required reviewer): %w", err)
+		return false, fmt.Errorf("could not review the environment deployment (the token must belong to a required reviewer): %w", err)
 	}
 	if !ok {
 		Warn("run %d is not waiting for approval of environment %q", r.state.PendingRunID, r.state.Environment)

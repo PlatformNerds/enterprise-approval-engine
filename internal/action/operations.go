@@ -298,7 +298,7 @@ func (h *Handler) check(ctx context.Context, input CheckInput) (*Result, error) 
 }
 
 // CloseIssue reacts to a request issue being closed.
-func (h *Handler) CloseIssue(ctx context.Context, number int) (*Result, error) {
+func (h *Handler) CloseIssue(ctx context.Context, number int, env EnvironmentApproval) (*Result, error) {
 	issue, err := h.client.GetIssue(ctx, number)
 	if err != nil {
 		return nil, err
@@ -351,7 +351,23 @@ func (h *Handler) CloseIssue(ctx context.Context, number int) (*Result, error) {
 		}
 	}
 	h.comment(ctx, number, text)
+	if wasPending {
+		// Only what a cancelled request calls for; its tag was dealt with above.
+		if ok, err := h.releaseRun(ctx, r, env); err != nil {
+			return r.result(statusCancelled, "The request is cancelled."), err
+		} else if ok {
+			fmt.Printf("Rejected the waiting deployment of run %d\n", s.PendingRunID)
+		}
+	}
 	res := r.result(externalStatus(s.Status), "The request is "+s.Status+".")
 	res.TagDeleted = deleted
 	return res, nil
+}
+
+// releaseRun rejects the deployment that waits for a request that was closed.
+func (h *Handler) releaseRun(ctx context.Context, r *request, env EnvironmentApproval) (bool, error) {
+	if !env.Enabled || r.state.PendingRunID == 0 {
+		return false, nil
+	}
+	return h.reviewEnvironment(ctx, r, env)
 }

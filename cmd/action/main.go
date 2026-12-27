@@ -191,7 +191,11 @@ func closeIssue(ctx context.Context, h *action.Handler) (*action.Result, error) 
 	if err != nil {
 		return nil, err
 	}
-	return h.CloseIssue(ctx, number)
+	env, err := environmentApproval()
+	if err != nil {
+		return nil, err
+	}
+	return h.CloseIssue(ctx, number, env)
 }
 
 func environmentApproval() (action.EnvironmentApproval, error) {

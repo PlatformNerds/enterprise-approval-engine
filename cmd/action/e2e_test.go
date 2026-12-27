@@ -926,6 +926,39 @@ func TestReview6_ATrackedRunIsForItsOwnCommit(t *testing.T) {
 	require.ErrorContains(t, err, "track_pending_run")
 }
 
+func TestReview12_AStoppedRequestReleasesTheWaitingRun(t *testing.T) {
+	start := func(t *testing.T) (*world, int) {
+		w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {environment: production, require: [{policy: p}]}}\n")
+		w.gh.Waiting[77] = []string{"production", "staging"}
+		return w, w.request("track_pending_run=true")
+	}
+	t.Run("denied", func(t *testing.T) {
+		w, n := start(t)
+		out := w.vote(n, "alice", "deny", "approve_environment_deployment=true")
+		assert.Equal(t, "denied", out["status"])
+		assert.Equal(t, "false", out["environment_deployment_approved"])
+		assert.Equal(t, []string{"77/production"}, w.gh.Rejected)
+		assert.Empty(t, w.gh.Approved)
+	})
+	t.Run("closed", func(t *testing.T) {
+		w, n := start(t)
+		out, err := w.setState("close-issue", n, "closed", "carol", "approve_environment_deployment=true")
+		require.NoError(t, err)
+		assert.Equal(t, "cancelled", out["status"])
+		assert.Equal(t, []string{"77/production"}, w.gh.Rejected)
+	})
+	t.Run("not waiting anymore", func(t *testing.T) {
+		w, n := start(t)
+		w.gh.Waiting[77] = nil
+		assert.Equal(t, "denied", w.vote(n, "alice", "deny", "approve_environment_deployment=true")["status"])
+	})
+	t.Run("not asked to", func(t *testing.T) {
+		w, n := start(t)
+		w.vote(n, "alice", "deny")
+		assert.Empty(t, w.gh.Rejected)
+	})
+}
+
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")

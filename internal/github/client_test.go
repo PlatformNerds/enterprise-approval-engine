@@ -221,7 +221,7 @@ func TestGetParentIssue(t *testing.T) {
 	require.ErrorContains(t, err, "elsewhere/repo")
 }
 
-func TestApproveEnvironmentDeployment_OnlyNamedEnvironment(t *testing.T) {
+func TestReviewDeployment_OnlyNamedEnvironment(t *testing.T) {
 	var approved []any
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -236,12 +236,12 @@ func TestApproveEnvironmentDeployment_OnlyNamedEnvironment(t *testing.T) {
 			{"environment": map[string]any{"id": 2, "name": "production"}},
 		})
 	})
-	ok, err := c.ApproveEnvironmentDeployment(context.Background(), 5, "staging", "ok")
+	ok, err := c.ReviewDeployment(context.Background(), 5, "staging", true, "ok")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, []any{float64(1)}, approved)
 
-	ok, err = c.ApproveEnvironmentDeployment(context.Background(), 5, "dev", "ok")
+	ok, err = c.ReviewDeployment(context.Background(), 5, "dev", true, "ok")
 	require.NoError(t, err)
 	assert.False(t, ok)
 }

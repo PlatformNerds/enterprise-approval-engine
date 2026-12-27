@@ -7,12 +7,12 @@ import (
 	"github.com/google/go-github/v94/github"
 )
 
-// ApproveEnvironmentDeployment approves the pending deployment of one named
+// ReviewDeployment approves or rejects the pending deployment of one named
 // environment for a workflow run. Other environments the run may be waiting on
 // are left alone. It returns false if that environment isn't waiting.
 //
 // The token's user must be a required reviewer of the environment.
-func (c *Client) ApproveEnvironmentDeployment(ctx context.Context, runID int64, environment, comment string) (bool, error) {
+func (c *Client) ReviewDeployment(ctx context.Context, runID int64, environment string, approve bool, comment string) (bool, error) {
 	pending, _, err := c.client.Actions.GetPendingDeployments(ctx, c.owner, c.repo, runID)
 	if err != nil {
 		return false, fmt.Errorf("failed to get pending deployments for run %d: %w", runID, err)
@@ -28,13 +28,17 @@ func (c *Client) ApproveEnvironmentDeployment(ctx context.Context, runID int64, 
 		return false, nil
 	}
 
+	state := "rejected"
+	if approve {
+		state = "approved"
+	}
 	_, _, err = c.client.Actions.PendingDeployments(ctx, c.owner, c.repo, runID, github.PendingDeploymentsRequest{
 		EnvironmentIDs: ids,
-		State:          "approved",
+		State:          state,
 		Comment:        comment,
 	})
 	if err != nil {
-		return false, fmt.Errorf("failed to approve environment %s for run %d: %w", environment, runID, err)
+		return false, fmt.Errorf("failed to set environment %s of run %d to %s: %w", environment, runID, state, err)
 	}
 	return true, nil
 }
