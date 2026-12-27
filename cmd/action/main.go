@@ -24,7 +24,9 @@ var (
 const (
 	defaultConfigPath = ".github/approvals.yml"
 	defaultWait       = 72 * time.Hour
-	pollInterval      = 15 * time.Second
+	// A poll takes at least four requests. GITHUB_TOKEN has 1,000 an hour, for
+	// everything in the repository.
+	pollInterval = time.Minute
 )
 
 func main() {

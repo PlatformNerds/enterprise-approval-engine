@@ -214,20 +214,27 @@ type CheckInput struct {
 	Workflow, Version, Environment string
 }
 
-// Check reports where a request stands. It never changes anything.
+// Check reports where a request stands. It never changes anything. While it
+// waits, it reads the policy again each time, and sits out outages.
 func (h *Handler) Check(ctx context.Context, input CheckInput) (*Result, error) {
 	deadline := h.now().Add(input.Timeout)
-	for first := true; ; first = false {
-		if !first { // The policy can change while waiting
-			if _, err := h.loadConfig(); err != nil {
-				return nil, err
-			}
-		}
+	for {
 		res, err := h.check(ctx, input)
-		if err != nil || !input.Wait || res.Status != statusPending {
+		if !input.Wait || (err == nil && res.Status != statusPending) {
 			return res, err
 		}
-		if !h.now().Before(deadline) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		over := !h.now().Before(deadline)
+		switch {
+		case github.IsUnauthorized(err):
+			return nil, fmt.Errorf("the token is no longer valid (GitHub App tokens last one hour): %w", err)
+		case err != nil && (over || !github.IsTransient(err)):
+			return nil, err
+		case err != nil:
+			Warn("%v; trying again", err)
+		case over:
 			res.Status, res.Message = ResultTimeout, "Stopped waiting for approval."
 			return res, nil
 		}
@@ -236,11 +243,17 @@ func (h *Handler) Check(ctx context.Context, input CheckInput) (*Result, error) 
 			return nil, ctx.Err()
 		case <-time.After(min(input.PollInterval, max(deadline.Sub(h.now()), time.Millisecond))):
 		}
+		h.config = nil
 	}
 }
 
 func (h *Handler) check(ctx context.Context, input CheckInput) (*Result, error) {
-	h.teams = nil // Membership can change while waiting
+	h.teams = nil        // Membership can change while waiting
+	if h.config == nil { // So can the policy
+		if _, err := h.loadConfig(); err != nil {
+			return nil, err
+		}
+	}
 	r, err := h.load(ctx, input.IssueNumber)
 	if err != nil {
 		return nil, err

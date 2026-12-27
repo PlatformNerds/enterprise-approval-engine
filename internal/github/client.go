@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -114,6 +115,22 @@ func IsNotFound(err error) bool { return hasStatus(err, http.StatusNotFound) }
 
 // IsForbidden returns true if the error is, or wraps, a 403 Forbidden error.
 func IsForbidden(err error) bool { return hasStatus(err, http.StatusForbidden) }
+
+// IsTransient reports whether an error may go away by itself: an outage, a
+// network problem or a rate limit, as opposed to a refusal.
+func IsTransient(err error) bool {
+	var answer *github.ErrorResponse
+	if errors.As(err, &answer) && answer.Response != nil {
+		return answer.Response.StatusCode >= 500 || answer.Response.StatusCode == http.StatusTooManyRequests
+	}
+	var limit *github.RateLimitError
+	var secondary *github.AbuseRateLimitError
+	var network *url.Error
+	return errors.As(err, &limit) || errors.As(err, &secondary) || errors.As(err, &network) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// IsUnauthorized reports whether the token was not accepted at all.
+func IsUnauthorized(err error) bool { return hasStatus(err, http.StatusUnauthorized) }
 
 // GetFileContentsFromRepo fetches a file from the default branch of any
 // repository given as "owner/repo" (used for external config).

@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -841,6 +842,41 @@ func (w *world) engine() *action.Handler {
 	h, err := action.NewHandler(context.Background(), action.HandlerOptions{ConfigPath: ".github/approvals.yml", SigningKey: signingKey})
 	require.NoError(w.t, err)
 	return h
+}
+
+func TestReview8_WaitingSurvivesOutages(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	n := w.request()
+	w.gh.AddComment(n, "alice", "approve")
+	h := w.engine()
+	wait := func(timeout time.Duration) (*action.Result, error) {
+		return h.Check(context.Background(), action.CheckInput{IssueNumber: n, Wait: true, Timeout: timeout, PollInterval: 20 * time.Millisecond})
+	}
+	outage := func(rule string, status int) {
+		w.gh.Lock()
+		defer w.gh.Unlock()
+		if w.gh.Fail = map[string]int{}; status != 0 {
+			w.gh.Fail[rule] = status
+		}
+	}
+	for _, rule := range []string{"GET /comments", "GET /contents", "POST graphql"} {
+		outage(rule, 502)
+		timer := time.AfterFunc(100*time.Millisecond, func() { outage("", 0) })
+		res, err := wait(20 * time.Second)
+		timer.Stop()
+		require.NoError(t, err, rule)
+		assert.Equal(t, "approved", res.Status, rule)
+	}
+
+	outage("GET /comments", 502)
+	_, err := wait(100 * time.Millisecond)
+	require.ErrorContains(t, err, "502", "an outage at the end is not a timeout of the approval")
+
+	outage("GET /comments", 403)
+	start := time.Now()
+	_, err = wait(20 * time.Second)
+	require.ErrorContains(t, err, "403")
+	assert.Less(t, time.Since(start), 5*time.Second, "waiting can't fix this")
 }
 
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
