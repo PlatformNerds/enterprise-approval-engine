@@ -29,6 +29,9 @@ type Defaults struct {
 	IssueLabels       []string  `yaml:"issue_labels,omitempty"`
 }
 
+// EvidenceNamePattern is what names of evidence look like.
+const EvidenceNamePattern = `[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}`
+
 // Policy defines a reusable group of approvers with a threshold.
 type Policy struct {
 	// Simple format: list of approvers with group-level threshold
@@ -126,6 +129,9 @@ type Workflow struct {
 
 	// Timeout overrides defaults.timeout for this workflow.
 	Timeout *Duration `yaml:"timeout,omitempty"`
+
+	// RequiredEvidence names evidence that every request must attach.
+	RequiredEvidence []string `yaml:"required_evidence,omitempty"`
 
 	// Require lists approval paths (OR logic). Not used by pipelines, whose
 	// stages each have their own policy.

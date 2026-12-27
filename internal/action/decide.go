@@ -92,6 +92,13 @@ func (h *Handler) evaluate(ctx context.Context, r *request) (*approval.ApprovalR
 	if expired {
 		return &approval.ApprovalResult{Status: approval.StatusTimeout}, nil
 	}
+	r.state.CancelReason, err = h.checkEvidence(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if r.state.CancelReason != "" {
+		return &approval.ApprovalResult{Status: approval.StatusCancelled}, nil
+	}
 	req, err := h.votes(ctx, r)
 	if err != nil {
 		return nil, err
@@ -134,6 +141,12 @@ func (h *Handler) apply(ctx context.Context, r *request, result *approval.Approv
 		}
 		err := h.finish(ctx, r, env)
 		return r.result(ResultTimeout, "The request expired before it was approved."), err
+	case approval.StatusCancelled:
+		if err := h.complete(ctx, r, statusCancelled, decisionID, result); err != nil {
+			return nil, err
+		}
+		err := h.finish(ctx, r, env)
+		return r.result(statusCancelled, r.state.CancelReason+" The request was cancelled."), err
 	default:
 		if err := h.save(ctx, r, result); err != nil {
 			return nil, err
@@ -356,6 +369,8 @@ func (h *Handler) finish(ctx context.Context, r *request, env EnvironmentApprova
 		steps = append(steps,
 			step{stepComment, w.OnDenied.Comment != "", post(w.OnDenied.Comment)},
 			step{stepClose, w.OnDenied.CloseIssue, always(func() error { return h.client.CloseIssue(ctx, r.issue.Number) })})
+	case statusCancelled:
+		steps = append(steps, step{stepComment, s.CancelReason != "", post("🛑 " + s.CancelReason + " Approvals were given for something else, so this request was cancelled. Create a new one to continue.")})
 	case statusExpired:
 		steps = append(steps, step{stepComment, true, post("⌛ This request expired before it was approved. Create a new one to continue.")})
 	}

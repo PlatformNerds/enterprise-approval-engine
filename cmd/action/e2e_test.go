@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -771,4 +772,130 @@ func TestInitialAutoApprovedStageIsAnnounced(t *testing.T) {
 	comments := w.gh.Get(w.request()).Comments
 	require.Len(t, comments, 1)
 	assert.Contains(t, comments[0].Body, "DEV is ready")
+}
+
+// --- Evidence ---------------------------------------------------------------
+
+const withEvidence = "policies: {p: {approvers: [alice, bob], min_approvals: 2}}\n" +
+	"workflows: {w: {required_evidence: [plan], require: [{policy: p}], on_approved: {create_tag: true}}}\n"
+
+func (w *world) file(name, content string) {
+	w.t.Helper()
+	require.NoError(w.t, os.WriteFile(name, []byte(content), 0o600))
+}
+
+func TestEvidence_IsAttachedAndApproved(t *testing.T) {
+	w := newWorld(t, withEvidence)
+	w.file("plan.txt", "+ create server\n```\n<!-- hidden -->\n")
+	w.file("report.html", "<h1>All passed</h1>")
+	n := w.request("version=v1.0.0", "evidence=plan=plan.txt\nTest report = report.html")
+
+	require.Len(t, w.gh.Artifacts[n], 2)
+	plan, report := w.gh.Artifacts[n][0], w.gh.Artifacts[n][1]
+	assert.Equal(t, "generic", plan.Type)
+	assert.Equal(t, "````text\n+ create server\n```\n<!-- hidden -->\n````", plan.Versions[0], "a fence shows everything in the file")
+	assert.Equal(t, "embedded_html", report.Type)
+	assert.Equal(t, "<h1>All passed</h1>", report.Versions[0])
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("+ create server\n```\n<!-- hidden -->\n")))
+	assert.Contains(t, w.gh.Get(n).Body, digest)
+	assert.Contains(t, w.gh.Get(n).Body, "/artifacts/1")
+
+	w.vote(n, "alice", "approve")
+	out := w.vote(n, "bob", "approve")
+	assert.Equal(t, "approved", out["status"])
+	assert.Contains(t, out["evidence"], `"plan":"`+digest+`"`)
+}
+
+func TestEvidence_ChangesVoidTheRequest(t *testing.T) {
+	for name, change := range map[string]func(w *world, n int){
+		"edited": func(w *world, n int) { w.gh.EditArtifact(n, 1, "harmless") },
+		"edited and restored": func(w *world, n int) {
+			w.gh.EditArtifact(n, 1, "harmless")
+			w.gh.EditArtifact(n, 1, w.gh.Artifacts[n][0].Versions[0])
+		},
+		"deleted": func(w *world, n int) { w.gh.DeleteArtifacts(n) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, withEvidence)
+			w.file("plan.txt", "plan")
+			n := w.request("version=v1.0.0", "evidence=plan=plan.txt")
+			w.vote(n, "alice", "approve")
+			change(w, n)
+
+			out, err := w.check(n)
+			require.NoError(t, err)
+			assert.Equal(t, "cancelled", out["status"])
+
+			out = w.vote(n, "bob", "approve")
+			assert.Equal(t, "cancelled", out["status"])
+			assert.Contains(t, out["message"], "plan")
+			assert.Empty(t, w.gh.Tag("v1.0.0"))
+			comments := w.gh.Get(n).Comments
+			assert.Contains(t, comments[len(comments)-1].Body, "Evidence")
+
+			// Putting the original back does not revive it.
+			out = w.vote(n, "bob", "approve")
+			assert.Equal(t, "ignored", out["status"])
+		})
+	}
+}
+
+func TestEvidence_IsCheckedAtEveryStage(t *testing.T) {
+	w := newWorld(t, strings.Replace(threeStages, "workflows: {w: {", "workflows: {w: {required_evidence: [plan], ", 1))
+	w.file("plan.md", "# Plan")
+	n := w.request("version=v1.0.0", "evidence=plan=plan.md")
+	assert.Equal(t, "# Plan", w.gh.Artifacts[n][0].Versions[0], "Markdown is shown as it is")
+	assert.Equal(t, "qa", w.vote(n, "alice", "approve")["next_stage"])
+	w.gh.EditArtifact(n, 1, "# Other")
+	assert.Equal(t, "cancelled", w.vote(n, "alice", "approve")["status"])
+}
+
+func TestEvidence_UnreadableIsAnError(t *testing.T) {
+	w := newWorld(t, withEvidence)
+	w.file("plan.txt", "plan")
+	n := w.request("version=v1.0.0", "evidence=plan=plan.txt")
+	w.vote(n, "alice", "approve")
+	w.gh.Fail["GET /artifacts/"] = 403
+	_, err := w.comment(n, "bob", "approve")
+	require.Error(t, err)
+	assert.Empty(t, w.gh.Tag("v1.0.0"))
+	delete(w.gh.Fail, "GET /artifacts/")
+	assert.Equal(t, "approved", w.vote(n, "bob", "approve")["status"], "a passing problem does not void the request")
+}
+
+func TestEvidence_InvalidInput(t *testing.T) {
+	w := newWorld(t, withEvidence)
+	w.file("plan.txt", "plan")
+	w.file("empty.txt", "")
+	w.file("binary", "\x00\x01\xff")
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	w.file(outside, "secret")
+	require.NoError(t, os.Symlink(outside, "link.txt"))
+	for evidence, want := range map[string]string{
+		"":                                 "requires evidence \"plan\"",
+		"other=plan.txt":                   "requires evidence \"plan\"",
+		"plan":                             "name=path",
+		"plan=missing.txt":                 "missing.txt",
+		"plan=empty.txt":                   "empty",
+		"plan=binary":                      "text",
+		"plan=../secret.txt":               "secret.txt",
+		"plan=link.txt":                    "link.txt",
+		"plan=plan.txt\nPLAN=plan.txt":     "twice",
+		"plan=plan.txt\n<b>x</b>=plan.txt": "name",
+	} {
+		_, err := w.run("request", nil, "workflow=w", "version=v1.0.0", "evidence="+evidence)
+		assert.ErrorContains(t, err, want, evidence)
+	}
+	assert.Empty(t, w.gh.Issues, "nothing is created with invalid evidence")
+}
+
+func TestEvidence_FailureClosesTheIssue(t *testing.T) {
+	w := newWorld(t, withEvidence)
+	w.file("plan.txt", "plan")
+	w.gh.Fail["POST /artifacts"] = 404
+	_, err := w.run("request", nil, "workflow=w", "version=v1.0.0", "evidence=plan=plan.txt")
+	require.ErrorContains(t, err, "artifacts")
+	for _, i := range w.gh.Issues {
+		assert.Equal(t, "closed", i.State)
+	}
 }

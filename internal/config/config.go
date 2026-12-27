@@ -231,6 +231,11 @@ func (c *Config) validateWorkflow(name string, w *Workflow) error {
 	if !w.ApprovalMode.valid() {
 		return fail("has invalid approval_mode %q (must be comments, sub_issues or hybrid)", w.ApprovalMode)
 	}
+	for _, name := range w.RequiredEvidence {
+		if !evidenceName.MatchString(name) {
+			return fail("has invalid required_evidence %q (use up to 64 letters, digits, spaces and . _ -)", name)
+		}
+	}
 	switch w.OnApproved.Tagging.AutoIncrement {
 	case "", "major", "minor", "patch":
 	default:
@@ -310,7 +315,10 @@ func (c *Config) validatePipeline(name string, w *Workflow) error {
 	return nil
 }
 
-var stageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+var (
+	stageName    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	evidenceName = regexp.MustCompile(`^` + EvidenceNamePattern + `$`)
+)
 
 func (c *Config) validateRequirement(what string, req Requirement) error {
 	hasPolicy, hasApprovers := req.Policy != "", len(req.Approvers) > 0

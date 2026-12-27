@@ -42,6 +42,9 @@ inputs:
   environment:
     description: 'request: the target environment. check: fail unless the request is for this environment.'
     required: false
+  evidence:
+    description: 'request: text files to attach to the issue, one name=path per line, for example plan=plan.txt. If one is changed later, the request is cancelled.'
+    required: false
   track_pending_run:
     description: 'request: remember this workflow run, so that approval can also approve its environment (needs environment)'
     required: false
@@ -104,6 +107,8 @@ outputs:
     description: 'Pipeline stage that now needs approval'
   pipeline_complete:
     description: 'true once every stage is approved'
+  evidence:
+    description: 'JSON object with the SHA-256 of each evidence file, for example {"plan":"9f86…"}'
   pending_run_id:
     description: 'Workflow run remembered with track_pending_run'
   environment_deployment_approved:

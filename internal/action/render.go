@@ -36,6 +36,7 @@ type TemplateData struct {
 	Branch          string
 	Groups          []GroupTemplateData
 	GroupsTable     string // Pre-rendered markdown table
+	EvidenceTable   string // Attached evidence, as a markdown table
 	ApprovalStatus  string // pending, approved, denied, expired or cancelled
 	SlashOnly       bool   // Only /approve and /deny count
 	CreatedAt       string // When the request was made
@@ -79,6 +80,13 @@ const DefaultIssueTemplate = `## 🚀 {{.Title}}
 {{- end}}
 - **Requested at:** {{.CreatedAt}}
 
+{{if .EvidenceTable -}}
+### Evidence
+
+{{.EvidenceTable}}
+If any of this changes, the request is cancelled.
+
+{{end -}}
 ### Approval Requirements
 
 This request can be approved by **any one** of the following groups:
@@ -177,6 +185,7 @@ func (h *Handler) renderBody(w *config.Workflow, s *IssueState, result *approval
 		CommitURL:       h.repoURL() + "/commit/" + s.CommitSHA,
 		Branch:          safeRef(s.Branch),
 		Groups:          h.groups(w.Require, result),
+		EvidenceTable:   evidenceTable(s.Evidence),
 		ApprovalStatus:  s.Status,
 		SlashOnly:       w.CommentSettings.SlashOnly(),
 		CreatedAt:       displayTime(s.CreatedAt),
@@ -318,6 +327,9 @@ func (h *Handler) renderPipelineBody(w *config.Workflow, s *IssueState, result *
 	}
 	fmt.Fprintf(&sb, "- **Requested at:** %s\n\n", displayTime(s.CreatedAt))
 
+	if len(s.Evidence) > 0 {
+		sb.WriteString("### Evidence\n\n" + evidenceTable(s.Evidence) + "\nIf any of this changes, the request is cancelled.\n\n")
+	}
 	if len(s.PRs) > 0 {
 		sb.WriteString("### Pull Requests in this Release\n\n| PR | Title | Author |\n|----|-------|--------|\n")
 		for _, pr := range s.PRs {

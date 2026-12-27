@@ -15,6 +15,8 @@ const (
 	StatusApproved Status = "approved"
 	StatusDenied   Status = "denied"
 	StatusTimeout  Status = "timeout"
+	// StatusCancelled means the request can no longer be approved.
+	StatusCancelled Status = "cancelled"
 )
 
 // Vote is one counted approval or denial.

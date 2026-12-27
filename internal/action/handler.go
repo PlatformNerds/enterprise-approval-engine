@@ -4,6 +4,7 @@ package action
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -108,6 +109,7 @@ type Result struct {
 	PipelineComplete    bool
 	PendingRunID        int64
 	EnvironmentApproved bool
+	Evidence            map[string]string // Name to SHA-256 of the file
 }
 
 // Outputs returns the result as action outputs.
@@ -131,6 +133,11 @@ func (r *Result) Outputs() map[string]string {
 		"pipeline_complete":               strconv.FormatBool(r.PipelineComplete),
 		"environment_deployment_approved": strconv.FormatBool(r.EnvironmentApproved),
 		"pending_run_id":                  "",
+		"evidence":                        "{}",
+	}
+	if len(r.Evidence) > 0 {
+		data, _ := json.Marshal(r.Evidence) // A map of strings always encodes
+		out["evidence"] = string(data)
 	}
 	if r.PendingRunID > 0 {
 		out["pending_run_id"] = strconv.FormatInt(r.PendingRunID, 10)
@@ -239,6 +246,12 @@ func (r *request) result(status, message string) *Result {
 		PendingRunID:        s.PendingRunID,
 		EnvironmentApproved: s.isDone(stepEnvironment),
 		PipelineComplete:    r.workflow.IsPipeline() && s.Status == statusApproved,
+	}
+	for _, e := range s.Evidence {
+		if res.Evidence == nil {
+			res.Evidence = map[string]string{}
+		}
+		res.Evidence[e.Name] = e.FileSHA256
 	}
 	if s.isDone(stepTag) {
 		res.Tag = s.Tag

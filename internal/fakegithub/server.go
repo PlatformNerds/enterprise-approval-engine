@@ -129,6 +129,21 @@ func (s *Server) SetBody(issue int, body string) {
 	s.Issues[issue].Body = body
 }
 
+// EditArtifact saves a new version of an artifact, as anyone with write access can.
+func (s *Server) EditArtifact(issue, number int, body string) {
+	s.Lock()
+	defer s.Unlock()
+	a := s.Artifacts[issue][number-1]
+	a.Versions = append(a.Versions, body)
+}
+
+// DeleteArtifacts removes all artifacts of an issue.
+func (s *Server) DeleteArtifacts(issue int) {
+	s.Lock()
+	defer s.Unlock()
+	s.Artifacts[issue] = nil
+}
+
 // Get returns a copy of an issue.
 func (s *Server) Get(issue int) Issue {
 	s.Lock()
@@ -382,11 +397,12 @@ func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {
 
 func (s *Server) artifacts(r *http.Request, issue int, rest []string, in obj) (int, any) {
 	render := func(a *Artifact, withVersions bool) obj {
-		out := obj{"id": a.ID, "number": a.Number, "name": a.Name, "type": a.Type, "body": a.Versions[len(a.Versions)-1]}
+		out := obj{"id": a.ID, "number": a.Number, "name": a.Name, "type": a.Type, "body": a.Versions[len(a.Versions)-1],
+			"html_url": fmt.Sprintf("%s/%s/issues/%d/artifacts/%d", s.URL, Repo, issue, a.Number)}
 		if withVersions {
 			versions := []obj{}
 			for i := len(a.Versions) - 1; i >= 0; i-- {
-				versions = append(versions, obj{"version": i + 1, "body": a.Versions[i]})
+				versions = append(versions, obj{"version": i + 1, "name": a.Name, "body": a.Versions[i]})
 			}
 			out = obj{"artifact": out, "versions": versions}
 		}

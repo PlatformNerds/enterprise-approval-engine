@@ -27,6 +27,7 @@ If the key leaks, replace it and make open requests again. State signed with the
 | Approve your own request, or re-run somebody else's and approve that | Not counted |
 | Edit a comment into an approval | Not counted |
 | Use an approval from an earlier stage | Not counted |
+| Change evidence before approval, even for a moment | The request is cancelled |
 | Close a sub-issue without being an approver | Reopened |
 | Push new commits after approval | The tag and `commit_sha` stay on the requested commit |
 | Remove a team's members so that nobody is left to approve | Never satisfied |
@@ -39,5 +40,6 @@ If the key leaks, replace it and make open requests again. State signed with the
 - **Deleted comments.** People with write access can delete any comment, including a denial that has not been processed yet. The issue's timeline shows the deletion.
 - **Using an approval again.** An approved request stays approved, so the same version and commit can be deployed again.
 - **Accounts.** The action trusts GitHub user names. A stolen account can vote.
+- **Other evidence.** People with write access can attach more artifacts to an issue. Only those in the evidence table are checked, so approvers should open them from there.
 - **Unsigned text.** Only the hidden state is signed. The visible text of an issue can be edited until it is next updated, so approvers should follow the commit link and not rely on the text alone.
 - **Two jobs at once.** GitHub has no conditional update for issues. Without the `concurrency` settings, two jobs that write in the same moment can overwrite each other.

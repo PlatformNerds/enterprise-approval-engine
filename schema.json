@@ -276,6 +276,13 @@
           "minimum": 0,
           "maximum": 0
         },
+        "required_evidence": {
+          "type": "array",
+          "description": "Names of evidence that every request must attach",
+          "items": {
+            "type": "string"
+          }
+        },
         "require": {
           "type": "array",
           "description": "Ways to approve; any one of them is enough",

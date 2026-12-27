@@ -17,6 +17,11 @@
 - **Requested by:** @{{.Requestor}}
 - **Workflow run:** [view]({{.RunURL}})
 
+{{if .EvidenceTable -}}
+### Evidence
+
+{{.EvidenceTable}}
+{{end -}}
 ### Before you approve
 
 - [ ] Tested in the previous environment

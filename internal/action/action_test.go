@@ -248,3 +248,19 @@ func TestReleaseContentsAreCapped(t *testing.T) {
 	_, err = h.Request(context.Background(), RequestInput{Workflow: "w", Version: "v1.2.0"})
 	require.ErrorContains(t, err, "release contents")
 }
+
+func TestExampleTemplateRenders(t *testing.T) {
+	text, err := os.ReadFile("../../examples/templates/deployment-promotion.md")
+	require.NoError(t, err)
+	evidence := evidenceTable([]EvidenceInfo{{Name: "plan", FileSHA256: "abc", URL: "https://example.com/1"}})
+	out, err := renderTemplate(string(text), TemplateData{
+		Title: "Deploy", Version: "v1.2.3", CommitSHA: strings.Repeat("a", 40), Environment: "production",
+		ApprovalStatus: "pending", GroupsTable: "| Group |\n", EvidenceTable: evidence,
+	})
+	require.NoError(t, err)
+	assert.Contains(t, out, "## 🚀 Deploy\n\n### Release")
+	assert.Contains(t, out, "[aaaaaaa]")
+	assert.Contains(t, out, "**Environment:** Production")
+	assert.Contains(t, out, "[plan](https://example.com/1)")
+	assert.NotContains(t, out, "<no value>")
+}

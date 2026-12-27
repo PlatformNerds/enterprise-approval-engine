@@ -24,12 +24,13 @@ This release fixes ways to get approvals that nobody gave. **v0 is not safe to g
 
 ### Added
 
-- Inputs: `state_signing_key`, `allow_unsigned_state`, `require_approved`, `environment` and `config_local_fallback`. `environment` was used before, but not declared.
-- Outputs: `workflow`, `version`, `environment` and `commit_sha`, taken from the signed approval.
+- Inputs: `state_signing_key`, `allow_unsigned_state`, `require_approved`, `environment`, `evidence` and `config_local_fallback`. `environment` was used before, but not declared.
+- Outputs: `workflow`, `version`, `environment`, `commit_sha` and `evidence`, taken from the signed approval.
 - `check` with `wait: true` really waits.
 - Requests expire (`timeout`, 72 hours by default).
 - `environment` in a workflow limits it to that environment.
 - `/deny <reason>`.
+- Evidence: the `evidence` input attaches files to a request, and `required_evidence` demands them. If they change before approval, the request is cancelled.
 - `require_slash_prefix`, `show_quick_actions` and `prevent_parent_close` now work.
 - Teams work in pipelines.
 - The issue shows approval progress as votes come in.

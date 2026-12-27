@@ -11,6 +11,7 @@ For completion and checks in your editor, put this on the first line:
 - [Defaults](#defaults)
 - [Policies](#policies)
 - [Workflows](#workflows)
+- [Evidence](#evidence)
 - [Tags](#tags)
 - [Issue templates](#issue-templates)
 - [Versions](#versions)
@@ -139,6 +140,7 @@ workflows:
 | `environment` | The only environment that can be requested with this workflow. Set it: it stops an approval under a lenient workflow from being used for production. |
 | `timeout` | Overrides `defaults.timeout` |
 | `description` | Shown in the issue |
+| `required_evidence` | Names of [evidence](#evidence) that every request must attach |
 
 Each entry in `require` has either a `policy` or a list of `approvers`. `min_approvals` and `require_all` override the policy, unless it uses `from`.
 
@@ -170,6 +172,41 @@ Each entry in `require` has either a `policy` or a list of `approvers`. `min_app
 | `delete_tag` | `on_closed` | Delete the tag of a pipeline that is closed before every stage is approved. Tags of approved requests are never deleted. |
 
 `on_closed` needs the [handle-issue-close.yml](../examples/workflows/handle-issue-close.yml) workflow.
+
+## Evidence
+
+A request can show approvers what they are deciding about, such as a plan or a test report. The action attaches each file to the issue as an [issue artifact](https://docs.github.com/en/rest/issues/artifacts).
+
+```yaml
+- uses: PlatformNerds/enterprise-approval-engine@v1
+  with:
+    action: request
+    workflow: production-deploy
+    version: ${{ inputs.version }}
+    evidence: |
+      plan=plan.txt
+      test report=reports/tests.html
+    token: ${{ github.token }}
+    state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
+```
+
+To refuse requests without it:
+
+```yaml
+workflows:
+  production-deploy:
+    required_evidence: [plan]
+    require:
+      - policy: dev-team
+```
+
+- **If evidence is edited or deleted before the request is approved, the request is cancelled**, even if the edit was undone. The action checks this at every vote, and at every stage of a pipeline. It does not check again after the request is approved.
+- Files must be text, inside the workspace, and at most 1 MiB. GitHub does not document its own limit, which may be lower.
+- `.md` files are shown as Markdown and `.html` files as HTML pages. Everything else is shown as plain text, so nothing in it can be hidden.
+- Links are not supported, because what is behind a link can change without notice. For large files, such as an SBOM, attach a text file with the link and the digest.
+- Whoever can read the issue can read the evidence. Plans can contain secrets, so check them first, above all in a public repository.
+- To check that you deploy what was approved, compare the file with the `evidence` output of `check`: `{"plan":"<SHA-256>"}`.
+- GitHub Enterprise Server needs a version with issue artifacts. On others, requests with evidence fail.
 
 ## Tags
 
@@ -210,6 +247,7 @@ A workflow that creates tags needs a semantic version, unless it sets `start_ver
 | `.RepoURL`, `.RunURL` | Links |
 | `.GroupsTable` | Policies and progress, as a Markdown table |
 | `.Groups` | The same as a list, with `Name`, `Approvers`, `Required`, `Current`, `Satisfied`, `StatusEmoji` and `StatusText` |
+| `.EvidenceTable` | Attached [evidence](#evidence), as a Markdown table. Can be empty. |
 | `.ApprovalStatus` | `pending`, `approved`, `denied`, `expired` or `cancelled` |
 | `.SlashOnly` | Whether only slash commands count |
 | `.CreatedAt` | When the request was made |

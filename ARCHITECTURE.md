@@ -36,7 +36,7 @@ A hidden comment at the end of the issue body holds the request as JSON, with a 
 
 The signature covers the repository, the issue number and the JSON, so state cannot be edited or copied to another issue. The issue number is only known once the issue exists, so a request is created without state and signed in a second step. Until then it cannot be approved.
 
-The state holds what was requested, how far it is, and which side effects are done. **It never says who may approve.** That always comes from the config.
+The state holds what was requested, how far it is, and which side effects are done. For evidence, it holds the version and digest of each artifact. **It never says who may approve.** That always comes from the config.
 
 ## Rules that must hold
 

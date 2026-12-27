@@ -45,6 +45,9 @@ type IssueState struct {
 
 	Tag string `json:"tag,omitempty"` // Tag this request creates, once decided
 
+	Evidence     []EvidenceInfo `json:"evidence,omitempty"`
+	CancelReason string         `json:"cancel_reason,omitempty"` // If the engine cancelled the request
+
 	// Pipelines
 	Pipeline       []string          `json:"pipeline,omitempty"` // Stage names when the request was made
 	CurrentStage   int               `json:"current_stage,omitempty"`

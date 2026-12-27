@@ -85,7 +85,7 @@ func (h *Handler) ProcessComment(ctx context.Context, input ProcessCommentInput)
 	if err != nil {
 		return nil, err
 	}
-	if result.Status != approval.StatusTimeout {
+	if result.Status != approval.StatusTimeout && result.Status != approval.StatusCancelled {
 		h.react(ctx, r, comment.ID, reaction)
 	}
 	return h.apply(ctx, r, result, comment.ID, env)
@@ -262,7 +262,11 @@ func (h *Handler) check(ctx context.Context, input CheckInput) (*Result, error) 
 		// handler. Until it has, the request is not finished.
 		status = statusPending
 	}
-	res := r.result(status, "The request is "+status+".")
+	message := "The request is " + status + "."
+	if r.state.CancelReason != "" {
+		message = r.state.CancelReason + " The request can no longer be approved."
+	}
+	res := r.result(status, message)
 	res.Denier = result.Denier
 	res.StageName = r.stageName()
 	if status == statusApproved {

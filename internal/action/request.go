@@ -19,7 +19,8 @@ type RequestInput struct {
 	Workflow        string
 	Version         string
 	Environment     string
-	TrackPendingRun bool // Remember this run, to approve its environment later
+	TrackPendingRun bool   // Remember this run, to approve its environment later
+	Evidence        string // Files to attach, one name=path per line
 }
 
 var (
@@ -35,6 +36,10 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 		return nil, err
 	}
 	state, err := h.newState(workflow, input)
+	if err != nil {
+		return nil, err
+	}
+	evidence, err := readEvidence(input.Evidence, workflow.RequiredEvidence)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +76,7 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	}
 
 	r := &request{issue: issue, state: state, workflow: workflow}
-	if err := h.activate(ctx, r); err != nil {
+	if err := h.activate(ctx, r, evidence); err != nil {
 		err = fmt.Errorf("failed to set up issue #%d: %w", issue.Number, err)
 		return nil, h.abandon(ctx, r, err)
 	}
@@ -81,8 +86,11 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	return r.result(statusPending, fmt.Sprintf("Created approval issue #%d.", issue.Number)), nil
 }
 
-// activate creates the sub-issues and signs the request.
-func (h *Handler) activate(ctx context.Context, r *request) error {
+// activate attaches the evidence, creates the sub-issues and signs the request.
+func (h *Handler) activate(ctx context.Context, r *request, evidence []evidenceFile) error {
+	if err := h.attachEvidence(ctx, r, evidence); err != nil {
+		return err
+	}
 	if err := h.createSubIssues(ctx, r); err != nil {
 		return err
 	}

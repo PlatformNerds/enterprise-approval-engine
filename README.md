@@ -6,6 +6,7 @@ A GitHub Action that gates deployments through GitHub issues. A workflow request
 - **Pipelines**: dev → qa → production, each stage with its own approvers
 - **Sub-issues**: optionally one issue per stage
 - **Tamper-evident**: the approval state in the issue is signed, and tags always point to the commit that was requested
+- **Evidence**: attach a plan or test report; if it changes, the approval is void
 - **Shared policies**: keep one config for many repositories
 - **GitHub Enterprise Server**: detected automatically
 
@@ -105,6 +106,7 @@ A tag that is created with `GITHUB_TOKEN` does not start workflows that run on t
 | `workflow` | `request`: workflow from the config (required). `check`: fail unless it matches. | |
 | `version` | `request`: version to approve. `check`: fail unless it matches. | |
 | `environment` | `request`: target environment. `check`: fail unless it matches. | |
+| `evidence` | `request`: [files for approvers](docs/CONFIGURATION.md#evidence), one `name=path` per line | |
 | `track_pending_run` | `request`: remember this run, to approve its environment later | `false` |
 | `issue_number` | `check`: the request (required). Closing actions use the issue in the event. | |
 | `wait` | `check`: wait for a decision | `false` |
@@ -122,6 +124,7 @@ A tag that is created with `GITHUB_TOKEN` does not start workflows that run on t
 | `issue_number`, `issue_url` | The request |
 | `workflow`, `version`, `environment` | What was requested |
 | `commit_sha` | The commit that was submitted for approval. Deploy this one. |
+| `evidence` | SHA-256 of each evidence file, as a JSON object |
 | `approvers`, `satisfied_group` | Who approved, and which policy they met |
 | `denier` | Who denied |
 | `tag`, `tag_deleted` | Tag that was created or deleted |
