@@ -1,5 +1,5 @@
 # Example .github/approvals.yml
-# This file defines approval policies and workflows for IssueOps
+# Copy it and keep what you need. Unknown keys and undefined policies are errors.
 
 version: 1
 
@@ -128,8 +128,7 @@ workflows:
   # Dev deployment - auto-increment patch versions
   dev-deploy:
     description: "Dev deployment (auto-versioned)"
-    trigger:
-      environment: dev
+    environment: dev
     require:
       - policy: dev-team
         min_approvals: 1
@@ -144,8 +143,7 @@ workflows:
   # Staging deployment - manual version with v prefix
   staging-deploy:
     description: "Staging deployment approval"
-    trigger:
-      environment: staging
+    environment: staging
     require:
       - policy: dev-team
         min_approvals: 1
@@ -156,7 +154,7 @@ workflows:
         - deploy
     on_approved:
       close_issue: true
-      comment: "Approved! Created tag {{version}} for staging."
+      comment: "Approved! Version {{version}} is tagged for staging."
       tagging:
         enabled: true
         start_version: "v1.0.0"     # 'v' prefix, inferred from start_version
@@ -166,8 +164,7 @@ workflows:
   # Production deployment - multiple approval paths (OR logic)
   production-deploy:
     description: "Production deployment requires approval"
-    trigger:
-      environment: production
+    environment: production
     require:
       # Path 1: 2 platform engineers approve
       - policy: platform-team
@@ -176,7 +173,7 @@ workflows:
       - policy: security-review
 
       # Path 3: Mixed production approvers
-      - policy: production-approvers
+      - policy: production-gate
 
     issue:
       title: "PROD Approval Required: {{version}}"
@@ -196,11 +193,17 @@ workflows:
       close_issue: true
       comment: "Production deployment denied by {{denier}}."
 
+  # Gate without a tag, for examples/workflows/blocking-approval.yml
+  change-gate:
+    description: "Approval to run a change"
+    require:
+      - policy: dev-team
+    on_approved:
+      close_issue: true
+
   # Database migration - requires DBA approval
   database-migration:
     description: "Database migrations require DBA approval"
-    trigger:
-      type: migration
     require:
       - approvers:
           - dba-lead
@@ -223,8 +226,6 @@ workflows:
   # Dev and integration are auto-approved, staging and production require manual approval
   progressive-release:
     description: "Progressive deployment through environments"
-    require:
-      - policy: dev-team  # Fallback if not using pipeline
     pipeline:
       show_mermaid_diagram: true  # Show visual flowchart (default: true)
       stages:
@@ -269,8 +270,6 @@ workflows:
   # Fast-track deployment: All environments auto-approve except production
   fast-track:
     description: "Fast-track deployment for hotfixes"
-    require:
-      - policy: dev-team
     pipeline:
       stages:
         - name: dev
@@ -299,11 +298,9 @@ workflows:
   #############################################
 
   # Sub-issues: Each stage gets its own approval issue
-  # Approvers close their sub-issue to approve, instead of commenting
+  # Approvers comment on their sub-issue and close it
   sub-issue-deploy:
     description: "Deploy with sub-issues for each stage approval"
-    require:
-      - policy: dev-team
 
     # Enable sub-issues mode
     approval_mode: sub_issues
@@ -318,10 +315,9 @@ workflows:
       auto_close_remaining: true
       # Protection settings
       protection:
-        # Only assigned approvers can close the sub-issue
-        only_assignee_can_close: true
-        # No approval comment required - just close to approve
-        require_approval_comment: false
+        # Approvers comment "approve" and then close the sub-issue. With false,
+        # closing is enough, even through a pull request that says "closes #12".
+        require_approval_comment: true
         # Parent issue can't be closed until all sub-issues are done
         prevent_parent_close: true
 
@@ -368,8 +364,6 @@ workflows:
   # Hybrid mode: Comments for simple stages, sub-issues for critical
   hybrid-deploy:
     description: "Hybrid: comments for dev/qa, sub-issues for staging/prod"
-    require:
-      - policy: dev-team
 
     # Default to comments
     approval_mode: comments
@@ -385,7 +379,6 @@ workflows:
       labels:
         - critical-approval
       protection:
-        only_assignee_can_close: true
         prevent_parent_close: true
 
     pipeline:
@@ -423,9 +416,7 @@ workflows:
       close_issue: true
       comment: "Deployment {{version}} complete!"
 
-# Semver configuration
+# Reject versions that are not semantic versions
 semver:
-  prefix: "v"
-  strategy: input
   validate: true
   allow_prerelease: true

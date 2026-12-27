@@ -1,0 +1,35 @@
+# Cancels a pending request when its issue is closed. It also carries out
+# on_closed (delete_tag, comment) and prevent_parent_close.
+name: Handle Approval Issue Close
+
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  close:
+    if: contains(github.event.issue.labels.*.name, 'approval-required')
+    concurrency:
+      group: approval-${{ github.event.issue.number }}
+      queue: max
+    runs-on: ubuntu-latest
+    # The signing key is an environment secret, and the environment only accepts
+    # the default branch. A repository secret could be read by anyone who can push
+    # a branch with a workflow in it.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: write # delete tags
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./
+        with:
+          action: close-issue
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}

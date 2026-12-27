@@ -1,32 +1,35 @@
-# Handle Issue Close Events
-# This workflow handles when approval issues are closed (manually or by the action)
-# If on_closed.delete_tag is true, it will delete any associated tags
-
-name: Handle Issue Close
+# Cancels a pending request when its issue is closed. It also carries out
+# on_closed (delete_tag, comment) and prevent_parent_close.
+name: Handle Approval Issue Close
 
 on:
   issues:
     types: [closed]
 
-jobs:
-  handle-close:
-    # Only run for issues with our label
-    if: contains(github.event.issue.labels.*.name, 'approval-required')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+permissions: {}
 
+jobs:
+  close:
+    if: contains(github.event.issue.labels.*.name, 'approval-required')
+    concurrency:
+      group: approval-${{ github.event.issue.number }}
+      queue: max
+    runs-on: ubuntu-latest
+    # The signing key is an environment secret, and the environment only accepts
+    # the default branch. A repository secret could be read by anyone who can push
+    # a branch with a workflow in it.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: write # delete tags
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: close
         with:
           action: close-issue
-          issue_number: ${{ github.event.issue.number }}
-          issue_action: ${{ github.event.action }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Report result
-        run: |
-          echo "Status: ${{ steps.close.outputs.status }}"
-          if [ -n "${{ steps.close.outputs.tag_deleted }}" ]; then
-            echo "Deleted tag: ${{ steps.close.outputs.tag_deleted }}"
-          fi
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}

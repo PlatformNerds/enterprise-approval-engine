@@ -6,6 +6,10 @@ package main
 //
 //	EAE_BINARY=/path/to/action go test ./cmd/action
 //
+// or to test an image, which must run on this machine:
+//
+//	EAE_IMAGE=approval-engine:ci go test ./cmd/action
+//
 // EAE_LEGACY=1 adapts the configs to v0, which demanded `require` on pipelines.
 
 import (
@@ -86,11 +90,7 @@ func (w *world) run(op string, event any, extra ...string) (outputs, error) {
 		env[k] = v
 	}
 
-	if binary := os.Getenv("EAE_BINARY"); binary != "" {
-		cmd := exec.Command(binary, op)
-		for k, v := range env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
+	if cmd := externalCommand(w.t, dir, env, op); cmd != nil {
 		out, runErr := cmd.CombinedOutput()
 		w.t.Logf("%s: %s", op, out)
 		if runErr != nil {
@@ -113,6 +113,30 @@ func (w *world) run(op string, event any, extra ...string) (outputs, error) {
 		}
 	}
 	return readOutputs(w.t, outFile), err
+}
+
+// externalCommand runs the operation outside this process, if asked to.
+func externalCommand(t *testing.T, dir string, env map[string]string, op string) *exec.Cmd {
+	t.Helper()
+	if image := os.Getenv("EAE_IMAGE"); image != "" {
+		cwd, err := os.Getwd()
+		require.NoError(t, err)
+		// Like the Actions runner: the workspace and command files are mounted.
+		args := []string{"run", "--rm", "--network", "host", "-v", dir + ":" + dir, "-v", cwd + ":/github/workspace", "-w", "/github/workspace"}
+		for k, v := range env {
+			args = append(args, "-e", k+"="+v)
+		}
+		return exec.Command("docker", append(args, image, op)...)
+	}
+	binary := os.Getenv("EAE_BINARY")
+	if binary == "" {
+		return nil
+	}
+	cmd := exec.Command(binary, op)
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	return cmd
 }
 
 func readOutputs(t *testing.T, path string) outputs {

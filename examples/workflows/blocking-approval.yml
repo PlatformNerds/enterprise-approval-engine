@@ -1,87 +1,73 @@
-# Blocking Approval Workflow
-# This workflow requests approval and waits (polls) until approved before continuing
-# Note: This keeps the workflow running, which consumes runner minutes
-
+# Requests approval and keeps the job running until somebody approves.
+#
+# This needs no comment handler, as long as the workflow in approvals.yml is not
+# a pipeline and creates no tag. The waiting job uses runner minutes, and GitHub
+# stops a job after 6 hours; use Flow A or B for longer waits.
 name: Deploy with Blocking Approval
 
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: 'Target environment'
-        required: true
-        type: choice
-        options:
-          - staging
-          - production
       version:
-        description: 'Version to deploy'
+        description: Version to approve, for example v1.2.0
         required: true
         type: string
 
-jobs:
-  request-approval:
-    runs-on: ubuntu-latest
-    outputs:
-      issue_number: ${{ steps.request.outputs.issue_number }}
-    steps:
-      - uses: actions/checkout@v4
+permissions: {}
 
-      - name: Request Approval
-        id: request
+jobs:
+  approval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    # The signing key is an environment secret, and the environment only accepts
+    # the default branch. A repository secret could be read by anyone who can push
+    # a branch with a workflow in it.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      version: ${{ steps.wait.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: request
-          workflow: ${{ inputs.environment }}-deploy
+          workflow: change-gate
           version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
-      - name: Notify
-        run: |
-          echo "Approval requested: ${{ steps.request.outputs.issue_url }}"
-
-  wait-for-approval:
-    needs: request-approval
-    runs-on: ubuntu-latest
-    outputs:
-      status: ${{ steps.check.outputs.status }}
-      tag: ${{ steps.check.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Wait for Approval
-        id: check
+      - id: wait
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: check
-          issue_number: ${{ needs.request-approval.outputs.issue_number }}
-          wait: 'true'
-          timeout: '4h'  # Max wait time
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check Result
-        if: steps.check.outputs.status != 'approved'
-        run: |
-          echo "Approval status: ${{ steps.check.outputs.status }}"
-          exit 1
+          issue_number: ${{ steps.request.outputs.issue_number }}
+          wait: true
+          timeout: 4h
+          require_approved: true
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
   deploy:
-    needs: [request-approval, wait-for-approval]
-    if: needs.wait-for-approval.outputs.status == 'approved'
+    needs: approval
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    environment: production
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Deploy
+        env:
+          VERSION: ${{ needs.approval.outputs.version }}
         run: |
-          echo "Deploying version ${{ needs.wait-for-approval.outputs.tag }} to ${{ inputs.environment }}"
-          # Add your deployment steps here
-          # e.g., kubectl apply, terraform apply, etc.
-
-      - name: Summary
-        run: |
-          echo "## ✅ Deployment Complete" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Version:** ${{ needs.wait-for-approval.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
+          echo "Deploying ${VERSION}"
+          # Your deployment commands

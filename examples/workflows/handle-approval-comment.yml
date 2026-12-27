@@ -1,82 +1,55 @@
-# Handle Approval Comments
-# This workflow processes approval/denial comments on approval request issues
-
-name: Handle Approval Comments
+# Processes approve and deny comments on approval requests.
+name: Handle Approval Comment
 
 on:
   issue_comment:
     types: [created]
 
+permissions: {}
+
 jobs:
-  process-comment:
-    # Only run for issues with the approval-required label
-    if: |
+  process:
+    if: >-
       github.event.issue.pull_request == null &&
+      github.event.issue.state == 'open' &&
       contains(github.event.issue.labels.*.name, 'approval-required')
+    # One vote at a time per request. "queue: max" keeps every waiting run: by
+    # default GitHub keeps only the newest, which would drop votes.
+    concurrency:
+      group: approval-${{ github.event.issue.number }}
+      queue: max
     runs-on: ubuntu-latest
+    # The signing key is an environment secret, and the environment only accepts
+    # the default branch. A repository secret could be read by anyone who can push
+    # a branch with a workflow in it.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: write # create tags
+      issues: write
+      pull-requests: write # only for release_strategy.type: label
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # Optional: Use GitHub App token for team membership checks
-      # Uncomment if using team-based approvers
-      # - name: Generate App Token
-      #   id: app-token
-      #   uses: actions/create-github-app-token@v1
-      #   with:
-      #     app-id: ${{ vars.APP_ID }}
-      #     private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - name: Process Comment
-        id: process
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: process
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: process-comment
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # token: ${{ steps.app-token.outputs.token }}  # Use this for team support
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
-      - name: Handle Approved
-        if: steps.process.outputs.status == 'approved'
+      - name: Summarize
+        env:
+          STATUS: ${{ steps.process.outputs.status }}
+          MESSAGE: ${{ steps.process.outputs.message }}
+          APPROVERS: ${{ steps.process.outputs.approvers }}
+          TAG: ${{ steps.process.outputs.tag }}
         run: |
-          echo "## ✅ Approval Complete" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status:** Approved" >> $GITHUB_STEP_SUMMARY
-          echo "- **Approved by:** ${{ steps.process.outputs.approvers }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Satisfied group:** ${{ steps.process.outputs.satisfied_group }}" >> $GITHUB_STEP_SUMMARY
-          if [ -n "${{ steps.process.outputs.tag }}" ]; then
-            echo "- **Tag created:** ${{ steps.process.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
-          fi
-
-      - name: Handle Denied
-        if: steps.process.outputs.status == 'denied'
-        run: |
-          echo "## ❌ Request Denied" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Denied by:** ${{ steps.process.outputs.denier }}" >> $GITHUB_STEP_SUMMARY
-
-      - name: Handle Pending
-        if: steps.process.outputs.status == 'pending'
-        run: |
-          echo "## ⏳ Still Pending" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Current approvers: ${{ steps.process.outputs.approvers }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "More approvals needed." >> $GITHUB_STEP_SUMMARY
-
-      # Optional: Trigger deployment on approval
-      - name: Trigger Deployment
-        if: steps.process.outputs.status == 'approved'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            // You can trigger another workflow here
-            // Example: trigger deploy.yml with the approved version
-            console.log('Deployment approved!');
-            console.log('Tag:', '${{ steps.process.outputs.tag }}');
-            // await github.rest.actions.createWorkflowDispatch({
-            //   owner: context.repo.owner,
-            //   repo: context.repo.repo,
-            //   workflow_id: 'deploy.yml',
-            //   ref: 'main',
-            //   inputs: { version: '${{ steps.process.outputs.tag }}' }
-            // });
+          {
+            echo "### Approval: ${STATUS}"
+            echo "- ${MESSAGE}"
+            echo "- Approvers: ${APPROVERS:-none}"
+            echo "- Tag: ${TAG:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"

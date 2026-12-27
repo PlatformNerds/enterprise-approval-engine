@@ -1,77 +1,55 @@
-# Flow B: Request Deployment (IssueOps Only)
+# Flow B, step 1 of 3: request a deployment.
 #
-# This workflow demonstrates IssueOps as the SOLE approval gate,
-# without using GitHub's environment Required Reviewers.
+# Flow B gates deployments with approval issues alone, so it works without the
+# required reviewers feature. Approving the issue starts flow-b-deploy.yml.
 #
-# Advantages:
-# - NO 30-day timeout limit (perfect for quarterly deployments)
-# - No PAT required (GITHUB_TOKEN works)
-# - Simpler setup
-#
-# Flow:
-# 1. User triggers this workflow to request deployment
-# 2. Creates approval issue and exits (non-blocking)
-# 3. User comments "approve" on the issue (days/weeks/months later)
-# 4. handle-approval workflow triggers the deploy workflow
-# 5. Deploy workflow runs with environment secrets (no Required Reviewers)
-#
-# Environment Setup:
-# - Required Reviewers: NONE (empty)
-# - Wait timer: 0
-# - Deployment branches: As needed
-# - Secrets: Your production secrets
-
+# approvals.yml needs workflows named staging-deploy and production-deploy, each
+# bound to its environment with `environment:`.
 name: "Flow B: Request Deployment"
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to deploy (e.g., v1.2.0)'
+        description: Version to approve, for example v1.2.0
         required: true
         type: string
       environment:
-        description: 'Target environment'
+        description: Target environment
         required: true
         type: choice
-        options:
-          - staging
-          - production
+        options: [staging, production]
 
-permissions:
-  contents: write
-  issues: write
+permissions: {}
 
 jobs:
   request:
     runs-on: ubuntu-latest
+    # The signing key is an environment secret, and the environment only accepts
+    # the default branch. A repository secret could be read by anyone who can push
+    # a branch with a workflow in it.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read # only for track_prs
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Request Approval
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
-        id: approval
         with:
           action: request
           workflow: ${{ inputs.environment }}-deploy
           version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # Note: NO track_pending_run needed for Flow B
-          # The deploy workflow will be triggered separately after approval
+          environment: ${{ inputs.environment }}
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
-      - name: Summary
-        run: |
-          echo "## Deployment Request Created" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue:** #${{ steps.approval.outputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **URL:** ${{ steps.approval.outputs.issue_url }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Version:** ${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "1. Wait for approvers to review the request" >> $GITHUB_STEP_SUMMARY
-          echo "2. Approvers comment \`approve\` on the issue" >> $GITHUB_STEP_SUMMARY
-          echo "3. Deployment will be triggered automatically" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Note:** There is no timeout - approval can happen anytime." >> $GITHUB_STEP_SUMMARY
+      - name: Summarize
+        env:
+          URL: ${{ steps.request.outputs.issue_url }}
+        run: echo "Approval requested in ${URL}" >> "$GITHUB_STEP_SUMMARY"

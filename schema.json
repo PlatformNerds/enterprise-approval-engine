@@ -1,33 +1,39 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json",
-  "title": "IssueOps Approvals Configuration",
-  "description": "Configuration schema for IssueOps Approvals action",
+  "title": "Enterprise Approval Engine",
+  "description": "Configuration in .github/approvals.yml",
   "type": "object",
-  "required": ["version", "workflows"],
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "policies",
+    "workflows"
+  ],
   "properties": {
     "version": {
-      "type": "integer",
-      "description": "Configuration schema version",
+      "description": "Configuration version",
       "const": 1
     },
     "defaults": {
       "type": "object",
-      "description": "Default settings applied to all workflows",
+      "description": "Defaults for every workflow",
+      "additionalProperties": false,
       "properties": {
         "timeout": {
           "type": "string",
-          "description": "Default timeout for approval requests (e.g., '72h', '24h')",
-          "pattern": "^[0-9]+[hms]$"
+          "description": "How long a request, or each pipeline stage, can be approved. 0 means forever.",
+          "pattern": "^(0|([0-9]+(\\.[0-9]+)?(h|m|s))+)$",
+          "default": "72h"
         },
         "allow_self_approval": {
           "type": "boolean",
-          "description": "Whether requestors can approve their own requests",
+          "description": "Let people approve their own requests",
           "default": false
         },
         "issue_labels": {
           "type": "array",
-          "description": "Labels added to all approval issues",
+          "description": "Labels besides approval-required",
           "items": {
             "type": "string"
           }
@@ -36,60 +42,34 @@
     },
     "policies": {
       "type": "object",
-      "description": "Reusable approval policies",
+      "description": "Reusable groups of approvers",
+      "minProperties": 1,
       "additionalProperties": {
         "$ref": "#/definitions/policy"
       }
     },
     "workflows": {
       "type": "object",
-      "description": "Approval workflow definitions",
+      "description": "Approval workflows",
+      "minProperties": 1,
       "additionalProperties": {
         "$ref": "#/definitions/workflow"
       }
     },
     "semver": {
       "type": "object",
-      "description": "Semantic versioning configuration",
+      "description": "Version checks",
+      "additionalProperties": false,
       "properties": {
-        "prefix": {
-          "type": "string",
-          "description": "Tag prefix (e.g., 'v')",
-          "default": "v"
-        },
-        "strategy": {
-          "type": "string",
-          "description": "Version strategy",
-          "enum": ["input", "auto", "conventional"],
-          "default": "input"
-        },
         "validate": {
           "type": "boolean",
-          "description": "Validate semver format",
-          "default": true
+          "description": "Reject versions that are not semantic versions",
+          "default": false
         },
         "allow_prerelease": {
           "type": "boolean",
-          "description": "Allow prerelease versions (e.g., v1.0.0-beta.1)",
-          "default": true
-        },
-        "auto": {
-          "type": "object",
-          "description": "Auto-increment configuration",
-          "properties": {
-            "major_labels": {
-              "type": "array",
-              "items": { "type": "string" }
-            },
-            "minor_labels": {
-              "type": "array",
-              "items": { "type": "string" }
-            },
-            "patch_labels": {
-              "type": "array",
-              "items": { "type": "string" }
-            }
-          }
+          "description": "Accept versions such as 1.0.0-rc.1 when validating",
+          "default": false
         }
       }
     }
@@ -97,347 +77,613 @@
   "definitions": {
     "policy": {
       "type": "object",
-      "description": "Approval policy definition",
+      "description": "Who can approve. Use either approvers, or from.",
+      "additionalProperties": false,
       "oneOf": [
         {
-          "properties": {
-            "approvers": {
-              "type": "array",
-              "description": "List of approvers (users or 'team:name')",
-              "items": { "type": "string" }
-            },
-            "min_approvals": {
-              "type": "integer",
-              "description": "Minimum number of approvals required",
-              "minimum": 1
-            },
-            "require_all": {
-              "type": "boolean",
-              "description": "Require all approvers (AND logic)"
-            }
+          "required": [
+            "approvers"
+          ],
+          "not": {
+            "required": [
+              "from"
+            ]
           }
         },
         {
-          "properties": {
-            "from": {
-              "type": "array",
-              "description": "Advanced approver sources with per-source thresholds",
-              "items": {
-                "$ref": "#/definitions/approverSource"
-              }
-            },
-            "logic": {
-              "type": "string",
-              "description": "How to combine sources",
-              "enum": ["and", "or"],
-              "default": "and"
-            }
-          },
-          "required": ["from"]
+          "required": [
+            "from"
+          ],
+          "not": {
+            "required": [
+              "approvers"
+            ]
+          }
         }
-      ]
-    },
-    "approverSource": {
-      "type": "object",
-      "description": "Individual approver source",
+      ],
       "properties": {
-        "team": {
-          "type": "string",
-          "description": "Team slug (e.g., 'platform-engineers')"
-        },
-        "user": {
-          "type": "string",
-          "description": "Single user"
-        },
-        "users": {
+        "approvers": {
           "type": "array",
-          "description": "List of users",
-          "items": { "type": "string" }
+          "description": "Users, or teams as 'team:slug' or 'team:org/slug'",
+          "items": {
+            "type": "string"
+          }
         },
         "min_approvals": {
           "type": "integer",
-          "description": "Minimum approvals from this source",
+          "description": "Approvals needed (default: all approvers)",
           "minimum": 1
         },
         "require_all": {
           "type": "boolean",
-          "description": "Require all from this source"
+          "description": "Every approver must approve",
+          "default": false
+        },
+        "from": {
+          "type": "array",
+          "description": "Approver sources with their own thresholds",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/approverSource"
+          }
         },
         "logic": {
           "type": "string",
-          "description": "Logic connector to next source",
-          "enum": ["and", "or"]
+          "description": "How sources are combined",
+          "enum": [
+            "and",
+            "or"
+          ],
+          "default": "and"
+        }
+      }
+    },
+    "approverSource": {
+      "type": "object",
+      "description": "One team, user or list of users",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "team"
+          ]
+        },
+        {
+          "required": [
+            "user"
+          ]
+        },
+        {
+          "required": [
+            "users"
+          ]
+        }
+      ],
+      "properties": {
+        "team": {
+          "type": "string",
+          "description": "Team, as 'slug' or 'org/slug'"
+        },
+        "user": {
+          "type": "string",
+          "description": "A single user"
+        },
+        "users": {
+          "type": "array",
+          "description": "Several users",
+          "items": {
+            "type": "string"
+          }
+        },
+        "min_approvals": {
+          "type": "integer",
+          "description": "Approvals needed from this source",
+          "minimum": 1,
+          "default": 1
+        },
+        "require_all": {
+          "type": "boolean",
+          "description": "Everyone in this source must approve",
+          "default": false
+        },
+        "logic": {
+          "type": "string",
+          "description": "How this source is combined with the next one",
+          "enum": [
+            "and",
+            "or"
+          ]
+        }
+      }
+    },
+    "requirement": {
+      "type": "object",
+      "description": "One way to approve",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "policy"
+          ]
+        },
+        {
+          "required": [
+            "approvers"
+          ]
+        }
+      ],
+      "properties": {
+        "policy": {
+          "type": "string",
+          "description": "Name of a policy"
+        },
+        "approvers": {
+          "type": "array",
+          "description": "Users, or teams as 'team:slug' or 'team:org/slug' (instead of policy)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "min_approvals": {
+          "type": "integer",
+          "description": "Approvals needed. Overrides the policy; not allowed for policies that use from.",
+          "minimum": 1
+        },
+        "require_all": {
+          "type": "boolean",
+          "description": "Every approver must approve. Overrides the policy; not allowed for policies that use from.",
+          "default": false
         }
       }
     },
     "workflow": {
       "type": "object",
-      "description": "Approval workflow",
-      "required": ["require"],
+      "description": "Approval workflow. Set either require, or pipeline.",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "require"
+          ]
+        },
+        {
+          "required": [
+            "pipeline"
+          ]
+        }
+      ],
       "properties": {
         "description": {
           "type": "string",
-          "description": "Workflow description"
+          "description": "Shown in the issue"
         },
-        "trigger": {
-          "type": "object",
-          "description": "Trigger conditions",
-          "additionalProperties": {
-            "type": "string"
-          }
+        "environment": {
+          "type": "string",
+          "description": "The only environment that can be requested with this workflow"
+        },
+        "timeout": {
+          "type": "string",
+          "description": "How long a request, or each pipeline stage, can be approved. 0 means forever.",
+          "pattern": "^(0|([0-9]+(\\.[0-9]+)?(h|m|s))+)$"
         },
         "require": {
           "type": "array",
-          "description": "Approval requirements (OR logic between items)",
+          "description": "Ways to approve; any one of them is enough",
+          "minItems": 1,
           "items": {
             "$ref": "#/definitions/requirement"
           }
         },
+        "pipeline": {
+          "$ref": "#/definitions/pipeline"
+        },
         "issue": {
-          "$ref": "#/definitions/issueConfig"
+          "$ref": "#/definitions/issue"
         },
         "on_approved": {
-          "$ref": "#/definitions/actionConfig"
+          "$ref": "#/definitions/onApproved"
         },
         "on_denied": {
-          "$ref": "#/definitions/actionConfig"
+          "$ref": "#/definitions/onDenied"
         },
         "on_closed": {
-          "$ref": "#/definitions/onClosedConfig"
+          "$ref": "#/definitions/onClosed"
         },
-        "pipeline": {
-          "$ref": "#/definitions/pipelineConfig"
+        "approval_mode": {
+          "type": "string",
+          "description": "How stages are approved",
+          "enum": [
+            "comments",
+            "sub_issues",
+            "hybrid"
+          ],
+          "default": "comments"
+        },
+        "comment_settings": {
+          "$ref": "#/definitions/commentSettings"
+        },
+        "sub_issue_settings": {
+          "$ref": "#/definitions/subIssueSettings"
         }
       }
     },
-    "pipelineConfig": {
+    "issue": {
       "type": "object",
-      "description": "Progressive deployment pipeline configuration",
-      "required": ["stages"],
+      "description": "The approval issue",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title. Supports {{version}}, {{environment}} and {{workflow}}."
+        },
+        "body": {
+          "type": "string",
+          "description": "Body, as a Go template"
+        },
+        "body_file": {
+          "type": "string",
+          "description": "File with the body template, relative to .github"
+        },
+        "labels": {
+          "type": "array",
+          "description": "Extra labels",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assignees_from_policy": {
+          "type": "boolean",
+          "description": "Assign the users named in the policies",
+          "default": false
+        }
+      }
+    },
+    "onApproved": {
+      "type": "object",
+      "description": "What to do once everything is approved",
+      "additionalProperties": false,
+      "properties": {
+        "create_tag": {
+          "type": "boolean",
+          "description": "Tag the approved commit",
+          "default": false
+        },
+        "tagging": {
+          "$ref": "#/definitions/tagging"
+        },
+        "close_issue": {
+          "type": "boolean",
+          "description": "Close the issue",
+          "default": false
+        },
+        "comment": {
+          "type": "string",
+          "description": "Comment to post"
+        }
+      }
+    },
+    "onDenied": {
+      "type": "object",
+      "description": "What to do on denial",
+      "additionalProperties": false,
+      "properties": {
+        "close_issue": {
+          "type": "boolean",
+          "description": "Close the issue",
+          "default": false
+        },
+        "comment": {
+          "type": "string",
+          "description": "Comment to post"
+        }
+      }
+    },
+    "onClosed": {
+      "type": "object",
+      "description": "What to do when the issue is closed before it is approved",
+      "additionalProperties": false,
+      "properties": {
+        "delete_tag": {
+          "type": "boolean",
+          "description": "Delete the tag of an unapproved request",
+          "default": false
+        },
+        "comment": {
+          "type": "string",
+          "description": "Comment to post"
+        }
+      }
+    },
+    "tagging": {
+      "type": "object",
+      "description": "How tags are named",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Tag the approved commit",
+          "default": false
+        },
+        "start_version": {
+          "type": "string",
+          "description": "First version, for example 'v1.0.0' or '1.0.0'. Also enables tagging."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Version prefix (default: as in start_version, otherwise 'v')"
+        },
+        "auto_increment": {
+          "type": "string",
+          "description": "Pick the next version when no version is given",
+          "enum": [
+            "patch",
+            "minor",
+            "major"
+          ]
+        },
+        "env_prefix": {
+          "type": "string",
+          "description": "Put before the version, for example 'dev-'"
+        }
+      }
+    },
+    "commentSettings": {
+      "type": "object",
+      "description": "Approval by comment",
+      "additionalProperties": false,
+      "properties": {
+        "react_to_comments": {
+          "type": "boolean",
+          "description": "React to votes with an emoji",
+          "default": true
+        },
+        "show_quick_actions": {
+          "type": "boolean",
+          "description": "Show the commands in pipeline issues",
+          "default": true
+        },
+        "require_slash_prefix": {
+          "type": "boolean",
+          "description": "Only count /approve and /deny",
+          "default": false
+        }
+      }
+    },
+    "subIssueSettings": {
+      "type": "object",
+      "description": "Approval by sub-issue",
+      "additionalProperties": false,
+      "properties": {
+        "title_template": {
+          "type": "string",
+          "description": "Title. Supports {{stage}}, {{version}}, {{workflow}}, {{environment}} and {{parent_issue}}."
+        },
+        "body_template": {
+          "type": "string",
+          "description": "Body. Supports the same variables."
+        },
+        "labels": {
+          "type": "array",
+          "description": "Labels besides approval-sub-issue",
+          "items": {
+            "type": "string"
+          }
+        },
+        "auto_close_remaining": {
+          "type": "boolean",
+          "description": "Close the other sub-issues when one is denied",
+          "default": false
+        },
+        "protection": {
+          "type": "object",
+          "description": "Limits on closing issues",
+          "additionalProperties": false,
+          "properties": {
+            "require_approval_comment": {
+              "type": "boolean",
+              "description": "Count only approve comments. If false, closing a sub-issue is a vote.",
+              "default": true
+            },
+            "prevent_parent_close": {
+              "type": "boolean",
+              "description": "Reopen the request issue if it is closed while pending",
+              "default": false
+            }
+          }
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "description": "Stages that are approved in order",
+      "additionalProperties": false,
+      "required": [
+        "stages"
+      ],
       "properties": {
         "stages": {
           "type": "array",
-          "description": "Ordered list of deployment stages",
+          "description": "Stages, in order",
+          "minItems": 1,
           "items": {
-            "$ref": "#/definitions/pipelineStage"
+            "$ref": "#/definitions/stage"
           }
         },
         "track_prs": {
           "type": "boolean",
-          "description": "Include PRs in release tracking",
+          "description": "List the pull requests in the release",
           "default": false
         },
         "track_commits": {
           "type": "boolean",
-          "description": "Include commits in release tracking",
+          "description": "List the commits in the release",
           "default": false
         },
-        "compare_from_tag": {
-          "type": "string",
-          "description": "Tag pattern to compare from (e.g., 'v*')"
+        "show_mermaid_diagram": {
+          "type": "boolean",
+          "description": "Show a diagram of the stages",
+          "default": true
         },
         "release_strategy": {
           "$ref": "#/definitions/releaseStrategy"
         }
       }
     },
-    "pipelineStage": {
+    "stage": {
       "type": "object",
-      "description": "A single stage in a deployment pipeline",
-      "required": ["name"],
+      "description": "One stage",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
       "properties": {
         "name": {
           "type": "string",
-          "description": "Stage name (e.g., 'dev', 'qa', 'prod')"
+          "description": "Unique name",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
         },
         "environment": {
           "type": "string",
-          "description": "GitHub environment name"
+          "description": "Environment, shown in sub-issues"
         },
         "policy": {
           "type": "string",
-          "description": "Approval policy for this stage"
+          "description": "Name of a policy"
         },
         "approvers": {
           "type": "array",
-          "description": "Inline approvers (alternative to policy)",
-          "items": { "type": "string" }
+          "description": "Users, or teams as 'team:slug' or 'team:org/slug', who must all approve (instead of policy)",
+          "items": {
+            "type": "string"
+          }
         },
-        "on_approved": {
-          "type": "string",
-          "description": "Comment to post when stage is approved"
+        "auto_approve": {
+          "type": "boolean",
+          "description": "Skip approval. Not allowed with policy or approvers.",
+          "default": false
         },
         "create_tag": {
           "type": "boolean",
-          "description": "Create a git tag at this stage",
+          "description": "Tag the commit when this stage is approved",
           "default": false
         },
         "is_final": {
           "type": "boolean",
-          "description": "Close issue after this stage",
+          "description": "Close the issue after this stage. Only for the last stage.",
           "default": false
         },
-        "auto_approve": {
-          "type": "boolean",
-          "description": "Automatically approve this stage without human intervention",
-          "default": false
+        "on_approved": {
+          "type": "string",
+          "description": "Comment to post when the stage is approved"
+        },
+        "approval_mode": {
+          "type": "string",
+          "description": "Overrides the workflow's approval_mode",
+          "enum": [
+            "comments",
+            "sub_issues",
+            "hybrid"
+          ]
         }
       }
     },
     "releaseStrategy": {
       "type": "object",
-      "description": "Release candidate selection strategy",
+      "description": "How the contents of a release are found",
+      "additionalProperties": false,
       "properties": {
         "type": {
           "type": "string",
-          "description": "Strategy type",
-          "enum": ["tag", "branch", "label", "milestone"],
+          "description": "Strategy",
+          "enum": [
+            "tag",
+            "branch",
+            "label",
+            "milestone"
+          ],
           "default": "tag"
         },
         "branch": {
           "type": "object",
+          "description": "For type: branch",
+          "additionalProperties": false,
           "properties": {
-            "pattern": { "type": "string" },
-            "base_branch": { "type": "string" },
-            "delete_after_release": { "type": "boolean" }
+            "pattern": {
+              "type": "string",
+              "description": "Branch name",
+              "default": "release/{{version}}"
+            },
+            "base_branch": {
+              "type": "string",
+              "description": "Branch to compare with",
+              "default": "main"
+            },
+            "delete_after_release": {
+              "type": "boolean",
+              "description": "Delete the branch once approved",
+              "default": false
+            }
           }
         },
         "label": {
           "type": "object",
+          "description": "For type: label",
+          "additionalProperties": false,
           "properties": {
-            "pattern": { "type": "string" },
-            "pending_label": { "type": "string" },
-            "remove_after_release": { "type": "boolean" }
+            "pattern": {
+              "type": "string",
+              "description": "Label name",
+              "default": "release:{{version}}"
+            },
+            "remove_after_release": {
+              "type": "boolean",
+              "description": "Remove the label once approved",
+              "default": false
+            }
           }
         },
         "milestone": {
           "type": "object",
+          "description": "For type: milestone",
+          "additionalProperties": false,
           "properties": {
-            "pattern": { "type": "string" },
-            "close_after_release": { "type": "boolean" }
+            "pattern": {
+              "type": "string",
+              "description": "Milestone title",
+              "default": "v{{version}}"
+            },
+            "close_after_release": {
+              "type": "boolean",
+              "description": "Close the milestone once approved",
+              "default": false
+            }
           }
         },
         "auto_create": {
           "type": "object",
+          "description": "Prepare the next release once approved",
+          "additionalProperties": false,
           "properties": {
-            "enabled": { "type": "boolean" },
-            "next_version": { "type": "string", "enum": ["patch", "minor", "major"] },
-            "create_issue": { "type": "boolean" },
-            "comment": { "type": "string" }
+            "enabled": {
+              "type": "boolean",
+              "description": "Create the next branch, label or milestone",
+              "default": false
+            },
+            "next_version": {
+              "type": "string",
+              "description": "Which part to increase",
+              "enum": [
+                "patch",
+                "minor",
+                "major"
+              ],
+              "default": "patch"
+            },
+            "comment": {
+              "type": "string",
+              "description": "Comment to post"
+            }
           }
-        }
-      }
-    },
-    "requirement": {
-      "type": "object",
-      "description": "Approval requirement",
-      "properties": {
-        "policy": {
-          "type": "string",
-          "description": "Reference to a defined policy"
-        },
-        "approvers": {
-          "type": "array",
-          "description": "Inline approvers",
-          "items": { "type": "string" }
-        },
-        "min_approvals": {
-          "type": "integer",
-          "description": "Override minimum approvals",
-          "minimum": 1
-        },
-        "require_all": {
-          "type": "boolean",
-          "description": "Require all approvers"
-        }
-      }
-    },
-    "issueConfig": {
-      "type": "object",
-      "description": "Issue configuration",
-      "properties": {
-        "title": {
-          "type": "string",
-          "description": "Issue title template"
-        },
-        "body": {
-          "type": "string",
-          "description": "Custom issue body template (Go template syntax)"
-        },
-        "body_file": {
-          "type": "string",
-          "description": "Path to custom template file"
-        },
-        "labels": {
-          "type": "array",
-          "description": "Labels to add to the issue",
-          "items": { "type": "string" }
-        },
-        "assignees_from_policy": {
-          "type": "boolean",
-          "description": "Assign users from approval policies"
-        }
-      }
-    },
-    "actionConfig": {
-      "type": "object",
-      "description": "Actions on approval/denial",
-      "properties": {
-        "create_tag": {
-          "type": "boolean",
-          "description": "Create a git tag"
-        },
-        "close_issue": {
-          "type": "boolean",
-          "description": "Close the issue"
-        },
-        "comment": {
-          "type": "string",
-          "description": "Comment to post"
-        },
-        "tagging": {
-          "$ref": "#/definitions/taggingConfig"
-        }
-      }
-    },
-    "taggingConfig": {
-      "type": "object",
-      "description": "Tag creation configuration",
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "Enable tag creation"
-        },
-        "start_version": {
-          "type": "string",
-          "description": "Starting version (e.g., 'v1.0.0' or '1.0.0')"
-        },
-        "prefix": {
-          "type": "string",
-          "description": "Version prefix"
-        },
-        "auto_increment": {
-          "type": "string",
-          "description": "Auto-increment type",
-          "enum": ["major", "minor", "patch"]
-        },
-        "env_prefix": {
-          "type": "string",
-          "description": "Environment prefix (e.g., 'dev-')"
-        }
-      }
-    },
-    "onClosedConfig": {
-      "type": "object",
-      "description": "Actions when issue is manually closed",
-      "properties": {
-        "delete_tag": {
-          "type": "boolean",
-          "description": "Delete the associated tag"
-        },
-        "comment": {
-          "type": "string",
-          "description": "Comment to post on close"
         }
       }
     }
