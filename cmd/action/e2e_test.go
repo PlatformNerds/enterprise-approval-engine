@@ -621,6 +621,31 @@ func TestReview4_ReleaseContentsFollowThePrefix(t *testing.T) {
 	assert.Equal(t, []string{"release-1.4.0..." + requestedSHA}, w.gh.Compared)
 }
 
+func TestReview7_NothingIsCleanedUpBeforeTheTagExists(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {on_approved: {close_issue: true, comment: 'Released {{tag}}'}, "+
+		"pipeline: {stages: [{name: prod, policy: p, create_tag: true}], release_strategy: {type: branch, branch: {delete_after_release: true}, auto_create: {enabled: true}}}}}\n")
+	w.gh.Branches["release/v1.0.0"] = requestedSHA
+	n := w.request("version=v1.0.0")
+	w.gh.Fail["POST git/tags"] = 403
+	id := w.gh.AddComment(n, "alice", "approve")
+	_, err := w.handle(n, id, "alice", "approve")
+	require.ErrorContains(t, err, "tag")
+	assert.Contains(t, w.gh.Branches, "release/v1.0.0")
+	assert.NotContains(t, w.gh.Branches, "release/v1.0.1")
+	assert.Equal(t, "open", w.gh.Get(n).State)
+	for _, c := range w.gh.Get(n).Comments {
+		assert.NotContains(t, c.Body, "Released")
+	}
+
+	delete(w.gh.Fail, "POST git/tags")
+	_, err = w.handle(n, id, "alice", "approve")
+	require.NoError(t, err)
+	assert.Equal(t, requestedSHA, w.gh.Tag("v1.0.0"))
+	assert.NotContains(t, w.gh.Branches, "release/v1.0.0")
+	assert.Contains(t, w.gh.Branches, "release/v1.0.1")
+	assert.Equal(t, "closed", w.gh.Get(n).State)
+}
+
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")

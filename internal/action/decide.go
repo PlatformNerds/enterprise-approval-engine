@@ -321,7 +321,8 @@ type EnvironmentApproval struct {
 
 // finish carries out the side effects the state calls for and that are not done
 // yet. Re-running the job after a failure therefore continues where it stopped.
-// One failing step does not hold back the others.
+// One failing step does not hold back the others, with one exception: nothing is
+// cleaned up or announced as released before the tag exists.
 func (h *Handler) finish(ctx context.Context, r *request, env EnvironmentApproval) error {
 	s, w := r.state, r.workflow
 	approved, denied := s.Status == statusApproved, s.Status == statusDenied
@@ -381,6 +382,9 @@ func (h *Handler) finish(ctx context.Context, r *request, env EnvironmentApprova
 	changed := false
 	for _, st := range steps {
 		if !st.want || s.isDone(st.name) {
+			continue
+		}
+		if approved && s.Tag != "" && !s.isDone(stepTag) && st.name != stepTag && st.name != stepEnvironment {
 			continue
 		}
 		done, err := st.run()
