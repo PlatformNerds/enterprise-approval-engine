@@ -43,7 +43,7 @@ func (c *Client) CreateApprovalSubIssue(ctx context.Context, parentIssueNumber i
 	}
 	if err := c.AddSubIssue(ctx, parentIssueNumber, issue.ID); err != nil {
 		if closeErr := c.CloseIssue(ctx, issue.Number); closeErr != nil {
-			return nil, fmt.Errorf("%w (and the orphaned issue could not be closed: %v)", err, closeErr)
+			return nil, fmt.Errorf("%w (and the orphaned issue could not be closed: %w)", err, closeErr)
 		}
 		return nil, err
 	}

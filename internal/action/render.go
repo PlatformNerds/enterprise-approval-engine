@@ -141,7 +141,7 @@ func loadTemplateFile(path string) (string, error) {
 	if !filepath.IsLocal(path) {
 		return "", fmt.Errorf("issue.body_file %q must be inside the repository", path)
 	}
-	content, err := os.ReadFile(path)
+	content, err := os.ReadFile(path) // #nosec G304 -- checked to be inside the repository
 	if err != nil {
 		return "", fmt.Errorf("failed to read issue.body_file: %w", err)
 	}

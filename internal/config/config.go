@@ -20,7 +20,7 @@ const DefaultTimeout = 72 * time.Hour
 
 // Load reads and parses an approvals.yml configuration file.
 func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- the config_path input
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}

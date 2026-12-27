@@ -32,7 +32,7 @@ import (
 
 const (
 	requestedSHA = "1111111111111111111111111111111111111111"
-	signingKey   = "0123456789abcdef0123456789abcdef"
+	signingKey   = "0123456789abcdef0123456789abcdef" // gitleaks:allow -- only for tests
 )
 
 type world struct {

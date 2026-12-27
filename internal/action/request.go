@@ -109,7 +109,7 @@ func (h *Handler) abandon(ctx context.Context, r *request, cause error) error {
 	}
 	for _, n := range numbers {
 		if err := h.client.CloseIssue(ctx, n); err != nil {
-			cause = fmt.Errorf("%w (also: %v)", cause, err)
+			cause = fmt.Errorf("%w (also: %w)", cause, err)
 		}
 	}
 	return cause

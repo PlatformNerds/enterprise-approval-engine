@@ -188,7 +188,7 @@ func TestRetryTransport_ContextCancellation(t *testing.T) {
 	defer cancel()
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", server.URL, nil)
-	_, err := client.Do(req)
+	_, err := client.Do(req) //nolint:bodyclose // the request must fail
 
 	if err == nil {
 		t.Error("Expected context cancellation error")
@@ -384,7 +384,7 @@ func TestRetryTransport_NetworkErrorOnlyRetriesIdempotent(t *testing.T) {
 	for method, want := range map[string]int{http.MethodPost: 1, http.MethodGet: 3} {
 		f := &failingTransport{}
 		req, _ := http.NewRequest(method, "http://example.invalid", nil)
-		if _, err := newRetryTransport(f, cfg).RoundTrip(req); err == nil {
+		if _, err := newRetryTransport(f, cfg).RoundTrip(req); err == nil { //nolint:bodyclose // the request must fail
 			t.Fatalf("%s: expected an error", method)
 		}
 		if f.calls != want {

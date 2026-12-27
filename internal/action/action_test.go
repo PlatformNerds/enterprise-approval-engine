@@ -16,7 +16,7 @@ import (
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/fakegithub"
 )
 
-const testKey = "0123456789abcdef0123456789abcdef"
+const testKey = "0123456789abcdef0123456789abcdef" // gitleaks:allow -- only for tests
 
 func testHandler(t *testing.T, yaml string) (*Handler, *fakegithub.Server) {
 	t.Helper()

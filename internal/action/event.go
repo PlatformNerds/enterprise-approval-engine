@@ -23,7 +23,7 @@ func ReadEvent() (*Event, error) {
 	if path == "" {
 		return nil, fmt.Errorf("GITHUB_EVENT_PATH is not set")
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 G703 -- set by the runner
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the event file: %w", err)
 	}

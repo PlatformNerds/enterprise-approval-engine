@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/action"
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"

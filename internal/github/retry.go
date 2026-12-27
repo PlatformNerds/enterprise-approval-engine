@@ -170,7 +170,7 @@ func (t *retryTransport) calculateBackoff(attempt int, serverSuggested time.Dura
 	backoff := float64(t.config.InitialBackoff) * math.Pow(t.config.BackoffMultiplier, float64(attempt))
 
 	// Add jitter (±25%)
-	jitter := backoff * 0.25 * (rand.Float64()*2 - 1)
+	jitter := backoff * 0.25 * (rand.Float64()*2 - 1) // #nosec G404 -- only spreads out retries
 	backoff += jitter
 
 	// Cap at max backoff

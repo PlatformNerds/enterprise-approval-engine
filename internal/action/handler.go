@@ -205,7 +205,7 @@ func (h *Handler) write(ctx context.Context, r *request, visible string) error {
 	if err != nil {
 		return err
 	}
-	if body == r.issue.Body {
+	if body == r.issue.Body { // #nosec G409 -- not a check of a signature
 		return nil
 	}
 	current, err := h.client.GetIssue(ctx, r.issue.Number)
