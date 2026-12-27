@@ -1,5 +1,10 @@
 package config
 
+import (
+	"fmt"
+	"strings"
+)
+
 // ReleaseStrategyType defines how release candidates are selected.
 type ReleaseStrategyType string
 
@@ -23,8 +28,8 @@ const (
 
 // ReleaseStrategyConfig defines how release candidates are selected and tracked.
 type ReleaseStrategyConfig struct {
-	// Type is the strategy type: "tag", "branch", "label", or "milestone"
-	Type ReleaseStrategyType `yaml:"type"`
+	// Type is the strategy type: "tag" (default), "branch", "label", or "milestone"
+	Type ReleaseStrategyType `yaml:"type,omitempty"`
 
 	// Branch strategy settings
 	Branch BranchStrategyConfig `yaml:"branch,omitempty"`
@@ -59,10 +64,6 @@ type LabelStrategyConfig struct {
 	// Supports {{version}} placeholder.
 	Pattern string `yaml:"pattern,omitempty"`
 
-	// PendingLabel is applied to PRs that are merged but not yet in a release
-	// (e.g., "pending-release"). Optional.
-	PendingLabel string `yaml:"pending_label,omitempty"`
-
 	// RemoveAfterRelease removes the release label after successful prod deployment
 	RemoveAfterRelease bool `yaml:"remove_after_release,omitempty"`
 }
@@ -82,7 +83,7 @@ type AutoCreateConfig struct {
 	Enabled bool `yaml:"enabled,omitempty"`
 
 	// NextVersion defines how to determine the next version
-	// Options: "patch", "minor", "major", or "prompt" (ask user)
+	// Options: "patch" (default), "minor" or "major"
 	NextVersion string `yaml:"next_version,omitempty"`
 
 	// CreateIssue creates a new approval issue for the next release
@@ -149,14 +150,21 @@ func (r ReleaseStrategyConfig) FormatMilestoneName(version string) string {
 
 // replaceVersion replaces {{version}} placeholder in a pattern.
 func replaceVersion(pattern, version string) string {
-	// Simple string replacement - no complex templating needed
-	result := pattern
-	for i := 0; i+len("{{version}}") <= len(result); i++ {
-		if result[i:i+len("{{version}}")] == "{{version}}" {
-			result = result[:i] + version + result[i+len("{{version}}"):]
-		}
+	return strings.ReplaceAll(pattern, "{{version}}", version)
+}
+
+func (r ReleaseStrategyConfig) validate() error {
+	switch r.Type {
+	case "", StrategyTag, StrategyBranch, StrategyLabel, StrategyMilestone:
+	default:
+		return fmt.Errorf("has invalid release_strategy.type %q (must be tag, branch, label or milestone)", r.Type)
 	}
-	return result
+	switch r.AutoCreate.NextVersion {
+	case "", "patch", "minor", "major":
+	default:
+		return fmt.Errorf("has invalid auto_create.next_version %q (must be patch, minor or major)", r.AutoCreate.NextVersion)
+	}
+	return nil
 }
 
 // IsAutoCreateEnabled returns true if auto-creation is enabled.

@@ -3,144 +3,148 @@ package github
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/google/go-github/v57/github"
+	mmsemver "github.com/Masterminds/semver/v3"
+	"github.com/google/go-github/v94/github"
 )
-
-// Tag represents a Git tag.
-type Tag struct {
-	Name   string
-	SHA    string
-	Tagger string
-}
 
 // CreateTagOptions contains options for creating a tag.
 type CreateTagOptions struct {
 	Name    string // Tag name (e.g., "v1.2.3")
-	SHA     string // Commit SHA to tag (empty = use default branch HEAD)
+	SHA     string // Commit SHA to tag (required)
 	Message string // Tag message
 }
 
-// CreateTag creates a new annotated tag.
-func (c *Client) CreateTag(ctx context.Context, opts CreateTagOptions) (*Tag, error) {
-	// If no SHA provided, get the default branch HEAD
-	sha := opts.SHA
-	if sha == "" {
-		repo, _, err := c.client.Repositories.Get(ctx, c.owner, c.repo)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get repository: %w", err)
-		}
-
-		defaultBranch := repo.GetDefaultBranch()
-		ref, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "refs/heads/"+defaultBranch)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get default branch ref: %w", err)
-		}
-		sha = ref.GetObject().GetSHA()
+// CreateTag creates a new annotated tag on an explicit commit. There is no
+// fallback to a branch head: that would tag code nobody approved.
+func (c *Client) CreateTag(ctx context.Context, opts CreateTagOptions) error {
+	if opts.SHA == "" {
+		return fmt.Errorf("refusing to create tag %s without a commit SHA", opts.Name)
 	}
-
-	// Create the tag object
 	message := opts.Message
 	if message == "" {
-		message = fmt.Sprintf("Release %s", opts.Name)
+		message = "Release " + opts.Name
 	}
 
-	now := time.Now()
-	tagObj := &github.Tag{
-		Tag:     &opts.Name,
-		Message: &message,
-		Object: &github.GitObject{
-			Type: github.String("commit"),
-			SHA:  &sha,
-		},
+	tag, _, err := c.client.Git.CreateTag(ctx, c.owner, c.repo, github.CreateTag{
+		Tag:     opts.Name,
+		Message: message,
+		Object:  opts.SHA,
+		Type:    "commit",
 		Tagger: &github.CommitAuthor{
-			Name:  github.String("github-actions[bot]"),
-			Email: github.String("github-actions[bot]@users.noreply.github.com"),
-			Date:  &github.Timestamp{Time: now},
+			Name:  new("github-actions[bot]"),
+			Email: new("41898282+github-actions[bot]@users.noreply.github.com"),
+			Date:  &github.Timestamp{Time: time.Now()},
 		},
-	}
-
-	createdTag, _, err := c.client.Git.CreateTag(ctx, c.owner, c.repo, tagObj)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create tag object: %w", err)
+		return fmt.Errorf("failed to create tag object %s: %w", opts.Name, err)
 	}
 
-	// Create the reference for the tag
-	refName := "refs/tags/" + opts.Name
-	ref := &github.Reference{
-		Ref: &refName,
-		Object: &github.GitObject{
-			SHA: createdTag.SHA,
-		},
+	if _, _, err := c.client.Git.CreateRef(ctx, c.owner, c.repo, github.CreateRef{
+		Ref: "refs/tags/" + opts.Name,
+		SHA: tag.GetSHA(),
+	}); err != nil {
+		return fmt.Errorf("failed to create tag reference %s: %w", opts.Name, err)
 	}
-
-	_, _, err = c.client.Git.CreateRef(ctx, c.owner, c.repo, ref)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create tag reference: %w", err)
-	}
-
-	return &Tag{
-		Name:   opts.Name,
-		SHA:    createdTag.GetSHA(),
-		Tagger: "github-actions[bot]",
-	}, nil
+	return nil
 }
 
-// TagExists checks if a tag already exists.
-func (c *Client) TagExists(ctx context.Context, name string) (bool, error) {
-	refName := "refs/tags/" + name
-	_, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, refName)
+// TagCommit returns the commit a tag points to, or "" if the tag doesn't exist.
+func (c *Client) TagCommit(ctx context.Context, name string) (string, error) {
+	ref, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "tags/"+name)
 	if err != nil {
 		if IsNotFound(err) {
-			return false, nil
+			return "", nil
 		}
-		return false, fmt.Errorf("failed to check tag existence: %w", err)
+		return "", fmt.Errorf("failed to look up tag %s: %w", name, err)
 	}
-	return true, nil
+	obj := ref.GetObject()
+	if obj.GetType() != "tag" {
+		return obj.GetSHA(), nil
+	}
+	tag, _, err := c.client.Git.GetTag(ctx, c.owner, c.repo, obj.GetSHA())
+	if err != nil {
+		return "", fmt.Errorf("failed to read tag %s: %w", name, err)
+	}
+	return tag.GetObject().GetSHA(), nil
 }
 
-// GetLatestTag returns the latest semver tag.
-func (c *Client) GetLatestTag(ctx context.Context) (string, error) {
-	return c.GetLatestTagWithPrefix(ctx, "")
-}
-
-// GetLatestTagWithPrefix returns the latest tag matching a specific prefix.
-// This is useful for environment-specific tags like "dev-v1.0.0", "staging-v1.0.0".
-func (c *Client) GetLatestTagWithPrefix(ctx context.Context, prefix string) (string, error) {
+// listTagNames returns every tag name in the repository.
+func (c *Client) listTagNames(ctx context.Context) ([]string, error) {
+	var names []string
 	opts := &github.ListOptions{PerPage: 100}
-
 	for {
 		tags, resp, err := c.client.Repositories.ListTags(ctx, c.owner, c.repo, opts)
 		if err != nil {
-			return "", fmt.Errorf("failed to list tags: %w", err)
+			return nil, fmt.Errorf("failed to list tags: %w", err)
 		}
-
 		for _, tag := range tags {
-			name := tag.GetName()
-			if prefix == "" || len(name) >= len(prefix) && name[:len(prefix)] == prefix {
-				return name, nil
-			}
+			names = append(names, tag.GetName())
 		}
-
 		if resp.NextPage == 0 {
-			break
+			return names, nil
 		}
 		opts.Page = resp.NextPage
 	}
-
-	return "", nil
 }
 
-// DeleteTag deletes a tag by name.
-func (c *Client) DeleteTag(ctx context.Context, name string) error {
-	refName := "refs/tags/" + name
-	_, err := c.client.Git.DeleteRef(ctx, c.owner, c.repo, refName)
+// GetLatestTagWithPrefix returns the highest semver tag of the form
+// prefix+X.Y.Z, or "" if there is none. The API's own order isn't semver order.
+func (c *Client) GetLatestTagWithPrefix(ctx context.Context, prefix string) (string, error) {
+	names, err := c.listTagNames(ctx)
 	if err != nil {
-		if IsNotFound(err) {
-			// Tag doesn't exist, consider it a success
-			return nil
+		return "", err
+	}
+	return highestTag(names, prefix, nil), nil
+}
+
+// GetPreviousTag returns the highest semver tag below the given version. If
+// the version is empty or isn't semver, it returns the highest semver tag.
+// Tags with and without a "v" are both considered.
+func (c *Client) GetPreviousTag(ctx context.Context, version string) (string, error) {
+	names, err := c.listTagNames(ctx)
+	if err != nil {
+		return "", err
+	}
+	below, err := mmsemver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	if err != nil {
+		below = nil
+	}
+	withV, bare := highestTag(names, "v", below), highestTag(names, "", below)
+	if withV == "" || bare == "" {
+		return withV + bare, nil
+	}
+	if mmsemver.MustParse(withV).LessThan(mmsemver.MustParse(bare)) {
+		return bare, nil
+	}
+	return withV, nil
+}
+
+func highestTag(names []string, prefix string, below *mmsemver.Version) string {
+	var best *mmsemver.Version
+	var bestName string
+	for _, name := range names {
+		rest, ok := strings.CutPrefix(name, prefix)
+		if !ok {
+			continue
 		}
+		v, err := mmsemver.StrictNewVersion(rest)
+		if err != nil || (below != nil && !v.LessThan(below)) {
+			continue
+		}
+		if best == nil || v.GreaterThan(best) {
+			best, bestName = v, name
+		}
+	}
+	return bestName
+}
+
+// DeleteTag deletes a tag by name. A tag that is already gone is not an error.
+func (c *Client) DeleteTag(ctx context.Context, name string) error {
+	if _, err := c.client.Git.DeleteRef(ctx, c.owner, c.repo, "tags/"+name); err != nil && !IsNotFound(err) {
 		return fmt.Errorf("failed to delete tag %s: %w", name, err)
 	}
 	return nil

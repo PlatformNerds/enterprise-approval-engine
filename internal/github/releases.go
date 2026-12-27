@@ -3,398 +3,186 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
+	"strconv"
 
-	"github.com/google/go-github/v57/github"
+	"github.com/google/go-github/v94/github"
 )
 
-// Milestone represents a GitHub milestone.
-type Milestone struct {
-	Number       int    `json:"number"`
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	State        string `json:"state"` // "open" or "closed"
-	OpenIssues   int    `json:"open_issues"`
-	ClosedIssues int    `json:"closed_issues"`
-	URL          string `json:"url"`
-}
-
-// Branch represents a Git branch.
-type Branch struct {
-	Name      string `json:"name"`
-	SHA       string `json:"sha"`
-	Protected bool   `json:"protected"`
-}
-
-// PRWithLabels represents a PR with its labels for filtering.
-type PRWithLabels struct {
-	PullRequest
-	Labels []string `json:"labels"`
-}
-
-// CreateMilestone creates a new milestone.
-func (c *Client) CreateMilestone(ctx context.Context, title, description string) (*Milestone, error) {
-	state := "open"
-	m := &github.Milestone{
-		Title:       &title,
+// CreateMilestone creates a new open milestone.
+func (c *Client) CreateMilestone(ctx context.Context, title, description string) error {
+	if _, _, err := c.client.Issues.CreateMilestone(ctx, c.owner, c.repo, github.CreateMilestoneRequest{
+		Title:       title,
 		Description: &description,
-		State:       &state,
+	}); err != nil {
+		return fmt.Errorf("failed to create milestone %q: %w", title, err)
 	}
-
-	milestone, _, err := c.client.Issues.CreateMilestone(ctx, c.owner, c.repo, m)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create milestone %q: %w", title, err)
-	}
-
-	return milestoneFromGitHub(milestone), nil
+	return nil
 }
 
-// GetMilestoneByTitle finds a milestone by its title.
-func (c *Client) GetMilestoneByTitle(ctx context.Context, title string) (*Milestone, error) {
-	opts := &github.MilestoneListOptions{
-		State:       "all",
-		ListOptions: github.ListOptions{PerPage: 100},
-	}
-
+// FindMilestone returns the number of the milestone with the given title, or 0.
+func (c *Client) FindMilestone(ctx context.Context, title string) (int, error) {
+	opts := &github.MilestoneListOptions{State: "all", ListOptions: github.ListOptions{PerPage: 100}}
 	for {
 		milestones, resp, err := c.client.Issues.ListMilestones(ctx, c.owner, c.repo, opts)
 		if err != nil {
-			return nil, fmt.Errorf("failed to list milestones: %w", err)
+			return 0, fmt.Errorf("failed to list milestones: %w", err)
 		}
-
 		for _, m := range milestones {
 			if m.GetTitle() == title {
-				return milestoneFromGitHub(m), nil
+				return m.GetNumber(), nil
 			}
 		}
-
 		if resp.NextPage == 0 {
-			break
+			return 0, nil
 		}
 		opts.Page = resp.NextPage
 	}
-
-	return nil, nil // Not found
 }
 
 // CloseMilestone closes a milestone.
 func (c *Client) CloseMilestone(ctx context.Context, number int) error {
-	state := "closed"
-	m := &github.Milestone{State: &state}
-
-	_, _, err := c.client.Issues.EditMilestone(ctx, c.owner, c.repo, number, m)
-	if err != nil {
+	if _, _, err := c.client.Issues.UpdateMilestone(ctx, c.owner, c.repo, number, github.UpdateMilestoneRequest{State: new("closed")}); err != nil {
 		return fmt.Errorf("failed to close milestone %d: %w", number, err)
 	}
-
 	return nil
 }
 
 // GetPRsByMilestone returns all PRs assigned to a milestone.
 func (c *Client) GetPRsByMilestone(ctx context.Context, milestoneNumber int) ([]PullRequest, error) {
-	// GitHub API uses "milestone" filter on issues endpoint (PRs are issues)
-	opts := &github.IssueListByRepoOptions{
-		Milestone:   fmt.Sprintf("%d", milestoneNumber),
-		State:       "all",
-		ListOptions: github.ListOptions{PerPage: 100},
-	}
+	return c.pullRequestsFromIssues(ctx, &github.IssueListByRepoOptions{
+		Milestone: strconv.Itoa(milestoneNumber),
+		State:     "all",
+	}, false)
+}
 
+// GetPRsByLabel returns all merged PRs with a specific label, newest first.
+func (c *Client) GetPRsByLabel(ctx context.Context, label string) ([]PullRequest, error) {
+	return c.pullRequestsFromIssues(ctx, &github.IssueListByRepoOptions{
+		Labels: []string{label},
+		State:  "closed",
+	}, true)
+}
+
+func (c *Client) pullRequestsFromIssues(ctx context.Context, opts *github.IssueListByRepoOptions, mergedOnly bool) ([]PullRequest, error) {
+	opts.ListOptions.PerPage = 100
 	var prs []PullRequest
-
 	for {
 		issues, resp, err := c.client.Issues.ListByRepo(ctx, c.owner, c.repo, opts)
 		if err != nil {
-			return nil, fmt.Errorf("failed to list issues for milestone %d: %w", milestoneNumber, err)
+			return nil, fmt.Errorf("failed to list pull requests: %w", err)
 		}
-
 		for _, issue := range issues {
-			// Only include pull requests (issues with PR data)
 			if issue.PullRequestLinks == nil {
 				continue
 			}
-
-			// Fetch full PR details
 			pr, _, err := c.client.PullRequests.Get(ctx, c.owner, c.repo, issue.GetNumber())
 			if err != nil {
-				continue // Skip if we can't fetch
+				return nil, fmt.Errorf("failed to get pull request #%d: %w", issue.GetNumber(), err)
 			}
-
-			author := ""
-			if pr.User != nil {
-				author = pr.User.GetLogin()
+			if mergedOnly && pr.MergedAt == nil {
+				continue
 			}
-
-			mergedAt := ""
-			if pr.MergedAt != nil {
-				mergedAt = pr.MergedAt.String()
-			}
-
-			prs = append(prs, PullRequest{
-				Number:   pr.GetNumber(),
-				Title:    pr.GetTitle(),
-				Author:   author,
-				URL:      pr.GetHTMLURL(),
-				MergedAt: mergedAt,
-				MergeSHA: pr.GetMergeCommitSHA(),
-			})
+			prs = append(prs, pullRequestFromGitHub(pr))
 		}
-
 		if resp.NextPage == 0 {
 			break
 		}
-		opts.Page = resp.NextPage
+		opts.ListOptions.Page = resp.NextPage
 	}
-
+	sortNewestFirst(prs)
 	return prs, nil
 }
 
-// GetPRsByLabel returns all merged PRs with a specific label.
-func (c *Client) GetPRsByLabel(ctx context.Context, label string) ([]PullRequest, error) {
-	opts := &github.IssueListByRepoOptions{
-		Labels:      []string{label},
-		State:       "closed", // Merged PRs are closed
-		ListOptions: github.ListOptions{PerPage: 100},
-	}
-
-	var prs []PullRequest
-
-	for {
-		issues, resp, err := c.client.Issues.ListByRepo(ctx, c.owner, c.repo, opts)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list issues with label %q: %w", label, err)
-		}
-
-		for _, issue := range issues {
-			// Only include pull requests
-			if issue.PullRequestLinks == nil {
-				continue
-			}
-
-			// Fetch full PR details to check if merged
-			pr, _, err := c.client.PullRequests.Get(ctx, c.owner, c.repo, issue.GetNumber())
-			if err != nil {
-				continue
-			}
-
-			// Only include merged PRs
-			if !pr.GetMerged() {
-				continue
-			}
-
-			author := ""
-			if pr.User != nil {
-				author = pr.User.GetLogin()
-			}
-
-			mergedAt := ""
-			if pr.MergedAt != nil {
-				mergedAt = pr.MergedAt.String()
-			}
-
-			prs = append(prs, PullRequest{
-				Number:   pr.GetNumber(),
-				Title:    pr.GetTitle(),
-				Author:   author,
-				URL:      pr.GetHTMLURL(),
-				MergedAt: mergedAt,
-				MergeSHA: pr.GetMergeCommitSHA(),
-			})
-		}
-
-		if resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
-	}
-
-	// Sort by merge date (newest first)
-	sort.Slice(prs, func(i, j int) bool {
-		return prs[i].MergedAt > prs[j].MergedAt
-	})
-
-	return prs, nil
+func sortNewestFirst(prs []PullRequest) {
+	sort.SliceStable(prs, func(i, j int) bool { return prs[i].MergedAt > prs[j].MergedAt })
 }
 
 // CreateLabel creates a label if it doesn't exist.
 func (c *Client) CreateLabel(ctx context.Context, name, color, description string) error {
-	label := &github.Label{
-		Name:        &name,
+	_, _, err := c.client.Issues.CreateLabel(ctx, c.owner, c.repo, github.CreateIssueLabelRequest{
+		Name:        name,
 		Color:       &color,
 		Description: &description,
+	})
+	if err == nil {
+		return nil
 	}
-
-	_, _, err := c.client.Issues.CreateLabel(ctx, c.owner, c.repo, label)
-	if err != nil {
-		// Check if label already exists (409 Conflict)
-		if ghErr, ok := err.(*github.ErrorResponse); ok && ghErr.Response.StatusCode == 422 {
-			return nil // Label already exists
+	if hasStatus(err, http.StatusUnprocessableEntity) {
+		if _, _, getErr := c.client.Issues.GetLabel(ctx, c.owner, c.repo, name); getErr == nil {
+			return nil // already exists
 		}
-		return fmt.Errorf("failed to create label %q: %w", name, err)
 	}
-
-	return nil
-}
-
-// AddLabelToPR adds a label to a PR.
-func (c *Client) AddLabelToPR(ctx context.Context, prNumber int, labels []string) error {
-	_, _, err := c.client.Issues.AddLabelsToIssue(ctx, c.owner, c.repo, prNumber, labels)
-	if err != nil {
-		return fmt.Errorf("failed to add labels to PR #%d: %w", prNumber, err)
-	}
-	return nil
+	return fmt.Errorf("failed to create label %q: %w", name, err)
 }
 
 // RemoveLabelFromPR removes a label from a PR.
 func (c *Client) RemoveLabelFromPR(ctx context.Context, prNumber int, label string) error {
-	_, err := c.client.Issues.RemoveLabelForIssue(ctx, c.owner, c.repo, prNumber, label)
-	if err != nil {
-		if IsNotFound(err) {
-			return nil // Label not on PR
-		}
+	if _, err := c.client.Issues.RemoveLabelForIssue(ctx, c.owner, c.repo, prNumber, label); err != nil && !IsNotFound(err) {
 		return fmt.Errorf("failed to remove label %q from PR #%d: %w", label, prNumber, err)
 	}
 	return nil
 }
 
-// CreateBranch creates a new branch from a source ref.
-func (c *Client) CreateBranch(ctx context.Context, branchName, sourceRef string) (*Branch, error) {
-	// Get the SHA of the source ref
-	var sha string
-
-	if sourceRef == "" {
-		// Use default branch
-		repo, _, err := c.client.Repositories.Get(ctx, c.owner, c.repo)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get repository: %w", err)
-		}
-		sourceRef = repo.GetDefaultBranch()
-	}
-
-	ref, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "refs/heads/"+sourceRef)
+// CreateBranch creates a new branch from another branch.
+func (c *Client) CreateBranch(ctx context.Context, branchName, sourceBranch string) error {
+	ref, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "heads/"+sourceBranch)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get source ref %q: %w", sourceRef, err)
+		return fmt.Errorf("failed to get source branch %q: %w", sourceBranch, err)
 	}
-	sha = ref.GetObject().GetSHA()
-
-	// Create the new branch
-	refName := "refs/heads/" + branchName
-	newRef := &github.Reference{
-		Ref: &refName,
-		Object: &github.GitObject{
-			SHA: &sha,
-		},
+	if _, _, err := c.client.Git.CreateRef(ctx, c.owner, c.repo, github.CreateRef{
+		Ref: "refs/heads/" + branchName,
+		SHA: ref.GetObject().GetSHA(),
+	}); err != nil {
+		return fmt.Errorf("failed to create branch %q: %w", branchName, err)
 	}
-
-	createdRef, _, err := c.client.Git.CreateRef(ctx, c.owner, c.repo, newRef)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create branch %q: %w", branchName, err)
-	}
-
-	return &Branch{
-		Name: branchName,
-		SHA:  createdRef.GetObject().GetSHA(),
-	}, nil
+	return nil
 }
 
-// GetBranch gets information about a branch.
-func (c *Client) GetBranch(ctx context.Context, branchName string) (*Branch, error) {
-	branch, _, err := c.client.Repositories.GetBranch(ctx, c.owner, c.repo, branchName, 0)
-	if err != nil {
+// BranchExists reports whether a branch exists.
+func (c *Client) BranchExists(ctx context.Context, branchName string) (bool, error) {
+	if _, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "heads/"+branchName); err != nil {
 		if IsNotFound(err) {
-			return nil, nil
+			return false, nil
 		}
-		return nil, fmt.Errorf("failed to get branch %q: %w", branchName, err)
+		return false, fmt.Errorf("failed to get branch %q: %w", branchName, err)
 	}
-
-	return &Branch{
-		Name:      branch.GetName(),
-		SHA:       branch.GetCommit().GetSHA(),
-		Protected: branch.GetProtected(),
-	}, nil
+	return true, nil
 }
 
-// DeleteBranch deletes a branch.
+// DeleteBranch deletes a branch. A branch that is already gone is not an error.
 func (c *Client) DeleteBranch(ctx context.Context, branchName string) error {
-	refName := "refs/heads/" + branchName
-	_, err := c.client.Git.DeleteRef(ctx, c.owner, c.repo, refName)
-	if err != nil {
-		if IsNotFound(err) {
-			return nil // Branch doesn't exist
-		}
+	if _, err := c.client.Git.DeleteRef(ctx, c.owner, c.repo, "heads/"+branchName); err != nil && !IsNotFound(err) {
 		return fmt.Errorf("failed to delete branch %q: %w", branchName, err)
 	}
 	return nil
 }
 
-// GetPRsMergedToBranch returns PRs merged to a specific branch.
+// GetPRsMergedToBranch returns PRs merged to a specific branch, newest first.
 func (c *Client) GetPRsMergedToBranch(ctx context.Context, branchName string) ([]PullRequest, error) {
 	opts := &github.PullRequestListOptions{
 		State:       "closed",
 		Base:        branchName,
 		ListOptions: github.ListOptions{PerPage: 100},
 	}
-
 	var prs []PullRequest
-
 	for {
-		pullRequests, resp, err := c.client.PullRequests.List(ctx, c.owner, c.repo, opts)
+		page, resp, err := c.client.PullRequests.List(ctx, c.owner, c.repo, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list PRs for branch %q: %w", branchName, err)
 		}
-
-		for _, pr := range pullRequests {
-			// Only include merged PRs
-			if !pr.GetMerged() {
-				continue
-			}
-
-			author := ""
-			if pr.User != nil {
-				author = pr.User.GetLogin()
-			}
-
-			mergedAt := ""
+		for _, pr := range page {
+			// The list endpoint reports merged_at but not merged.
 			if pr.MergedAt != nil {
-				mergedAt = pr.MergedAt.String()
+				prs = append(prs, pullRequestFromGitHub(pr))
 			}
-
-			prs = append(prs, PullRequest{
-				Number:   pr.GetNumber(),
-				Title:    pr.GetTitle(),
-				Author:   author,
-				URL:      pr.GetHTMLURL(),
-				MergedAt: mergedAt,
-				MergeSHA: pr.GetMergeCommitSHA(),
-			})
 		}
-
 		if resp.NextPage == 0 {
 			break
 		}
 		opts.Page = resp.NextPage
 	}
-
-	// Sort by merge date (newest first)
-	sort.Slice(prs, func(i, j int) bool {
-		return prs[i].MergedAt > prs[j].MergedAt
-	})
-
+	sortNewestFirst(prs)
 	return prs, nil
-}
-
-// GetCommitsBetweenBranches returns commits in head branch that are not in base branch.
-func (c *Client) GetCommitsBetweenBranches(ctx context.Context, baseBranch, headBranch string) ([]Commit, error) {
-	return c.CompareCommits(ctx, baseBranch, headBranch)
-}
-
-func milestoneFromGitHub(m *github.Milestone) *Milestone {
-	return &Milestone{
-		Number:       m.GetNumber(),
-		Title:        m.GetTitle(),
-		Description:  m.GetDescription(),
-		State:        m.GetState(),
-		OpenIssues:   m.GetOpenIssues(),
-		ClosedIssues: m.GetClosedIssues(),
-		URL:          m.GetHTMLURL(),
-	}
 }

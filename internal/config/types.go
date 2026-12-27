@@ -1,7 +1,15 @@
 // Package config handles parsing and validation of approvals.yml configuration files.
 package config
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// RequiredLabel is on every approval issue. The handler workflows filter on it,
+// so it is always applied, whatever issue_labels says.
+const RequiredLabel = "approval-required"
 
 // Config represents the complete approvals.yml configuration.
 type Config struct {
@@ -14,16 +22,18 @@ type Config struct {
 
 // Defaults contains default values applied to all workflows.
 type Defaults struct {
-	Timeout           Duration `yaml:"timeout,omitempty"`
-	AllowSelfApproval bool     `yaml:"allow_self_approval,omitempty"`
-	IssueLabels       []string `yaml:"issue_labels,omitempty"`
+	// Timeout is how long a request (or the current pipeline stage) stays
+	// approvable. Unset means DefaultTimeout; 0 means it never expires.
+	Timeout           *Duration `yaml:"timeout,omitempty"`
+	AllowSelfApproval bool      `yaml:"allow_self_approval,omitempty"`
+	IssueLabels       []string  `yaml:"issue_labels,omitempty"`
 }
 
 // Policy defines a reusable group of approvers with a threshold.
 type Policy struct {
 	// Simple format: list of approvers with group-level threshold
 	Approvers    []string `yaml:"approvers,omitempty"`
-	MinApprovals int      `yaml:"min_approvals,omitempty"` // X of N required (0 = use require_all)
+	MinApprovals int      `yaml:"min_approvals,omitempty"` // X of N required (0 = all)
 	RequireAll   bool     `yaml:"require_all,omitempty"`   // If true, ALL approvers must approve (AND logic)
 
 	// Advanced format: per-source thresholds for fine-grained control
@@ -39,20 +49,30 @@ type ApproverSource struct {
 	Users        []string `yaml:"users,omitempty"`         // List of users
 	MinApprovals int      `yaml:"min_approvals,omitempty"` // Required from this source (default: 1)
 	RequireAll   bool     `yaml:"require_all,omitempty"`   // All from this source must approve
-	Logic        string   `yaml:"logic,omitempty"`         // Logic to next source: "and" or "or" (default: uses policy logic)
+	Logic        string   `yaml:"logic,omitempty"`         // "and" or "or" - logic to the NEXT source
 }
 
 // UsesAdvancedFormat returns true if the policy uses the "from" format.
-func (p Policy) UsesAdvancedFormat() bool {
-	return len(p.From) > 0
-}
+func (p Policy) UsesAdvancedFormat() bool { return len(p.From) > 0 }
 
 // GetLogic returns the logic type for combining sources ("and" or "or").
 func (p Policy) GetLogic() string {
 	if p.Logic == "" {
-		return "and" // Default to AND logic
+		return "and"
 	}
 	return p.Logic
+}
+
+// AllApprovers returns every user and team named by the policy, in either format.
+func (p Policy) AllApprovers() []string {
+	if !p.UsesAdvancedFormat() {
+		return p.Approvers
+	}
+	var all []string
+	for _, s := range p.From {
+		all = append(all, s.GetApprovers()...)
+	}
+	return all
 }
 
 // GetApprovers returns the list of approvers for the source.
@@ -74,38 +94,57 @@ func (s ApproverSource) GetMinApprovals() int {
 	if s.MinApprovals > 0 {
 		return s.MinApprovals
 	}
-	return 1 // Default to 1
+	return 1
 }
 
 // GetRequireAll returns whether all approvers from this source must approve.
 func (s ApproverSource) GetRequireAll() bool {
 	// If it's a single user, require_all is implicit
-	if s.User != "" {
-		return true
-	}
-	return s.RequireAll
+	return s.User != "" || s.RequireAll
 }
 
-// Workflow defines an approval workflow with triggers and requirements.
+// Describe returns a short human-readable form such as "2 of team:platform".
+func (s ApproverSource) Describe() string {
+	who := strings.Join(s.GetApprovers(), ", ")
+	switch {
+	case s.User != "":
+		return who
+	case s.RequireAll:
+		return "all of " + who
+	default:
+		return fmt.Sprintf("%d of %s", s.GetMinApprovals(), who)
+	}
+}
+
+// Workflow defines an approval workflow: who must approve, and what happens next.
 type Workflow struct {
-	Description string            `yaml:"description,omitempty"`
-	Trigger     map[string]string `yaml:"trigger,omitempty"`
-	Require     []Requirement     `yaml:"require"`
-	Issue       IssueConfig       `yaml:"issue,omitempty"`
-	OnApproved  ActionConfig      `yaml:"on_approved,omitempty"`
-	OnDenied    ActionConfig      `yaml:"on_denied,omitempty"`
-	OnClosed    OnClosedConfig    `yaml:"on_closed,omitempty"` // Actions when issue is manually closed
+	Description string `yaml:"description,omitempty"`
 
-	// Progressive deployment pipeline
-	Pipeline *PipelineConfig `yaml:"pipeline,omitempty"` // Multi-stage deployment pipeline
+	// Environment binds the workflow to one deployment environment. A request
+	// that names a different environment is rejected.
+	Environment string `yaml:"environment,omitempty"`
 
-	// Enhanced comments UX
+	// Timeout overrides defaults.timeout for this workflow.
+	Timeout *Duration `yaml:"timeout,omitempty"`
+
+	// Require lists approval paths (OR logic). Not used by pipelines, whose
+	// stages each have their own policy.
+	Require []Requirement `yaml:"require,omitempty"`
+
+	Issue      IssueConfig    `yaml:"issue,omitempty"`
+	OnApproved ApprovedConfig `yaml:"on_approved,omitempty"`
+	OnDenied   DeniedConfig   `yaml:"on_denied,omitempty"`
+	OnClosed   OnClosedConfig `yaml:"on_closed,omitempty"`
+
+	// Pipeline is a multi-stage deployment pipeline.
+	Pipeline *PipelineConfig `yaml:"pipeline,omitempty"`
+
 	CommentSettings *CommentSettings `yaml:"comment_settings,omitempty"`
 
-	// Approval mode: "comments" (default), "sub_issues", or "hybrid"
+	// ApprovalMode is "comments" (default), "sub_issues", or "hybrid".
 	ApprovalMode ApprovalMode `yaml:"approval_mode,omitempty"`
 
-	// Sub-issue settings (only used when approval_mode is "sub_issues" or "hybrid")
+	// SubIssueSettings applies to stages approved through sub-issues.
 	SubIssueSettings *SubIssueSettings `yaml:"sub_issue_settings,omitempty"`
 }
 
@@ -117,42 +156,68 @@ func (w *Workflow) GetApprovalMode() ApprovalMode {
 	return w.ApprovalMode
 }
 
-// UsesSubIssues returns true if this workflow uses sub-issues for approvals.
+// UsesSubIssues returns true if any stage is approved through a sub-issue.
 func (w *Workflow) UsesSubIssues() bool {
-	mode := w.GetApprovalMode()
-	return mode == ApprovalModeSubIssues || mode == ApprovalModeHybrid
+	if !w.IsPipeline() {
+		return false
+	}
+	for _, s := range w.Pipeline.Stages {
+		if s.UsesSubIssue(w.GetApprovalMode()) {
+			return true
+		}
+	}
+	return false
 }
 
-// CommentSettings configures enhanced comment-based approval UX.
+// IsPipeline returns true if this workflow uses a progressive pipeline.
+func (w *Workflow) IsPipeline() bool {
+	return w.Pipeline != nil && len(w.Pipeline.Stages) > 0
+}
+
+// CreatesTag reports whether approving this workflow creates a git tag.
+func (w *Workflow) CreatesTag() bool {
+	if w.OnApproved.CreateTag || w.OnApproved.Tagging.IsEnabled() {
+		return true
+	}
+	if w.IsPipeline() {
+		for _, s := range w.Pipeline.Stages {
+			if s.CreateTag {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ClosesIssue reports whether the request issue is closed once fully approved.
+func (w *Workflow) ClosesIssue() bool {
+	return w.OnApproved.CloseIssue || (w.IsPipeline() && w.Pipeline.Stages[len(w.Pipeline.Stages)-1].IsFinal)
+}
+
+// CommentSettings configures comment-based approval.
 type CommentSettings struct {
-	// ReactToComments adds emoji reactions to approval/denial comments
-	// 👀 = processing, ✅ = approved, ❌ = denied, 😕 = not authorized
+	// ReactToComments adds emoji reactions to approval/denial comments (default: true)
 	ReactToComments *bool `yaml:"react_to_comments,omitempty"`
 
-	// ShowQuickActions shows command help in the issue body
+	// ShowQuickActions shows command help in pipeline issues (default: true)
 	ShowQuickActions *bool `yaml:"show_quick_actions,omitempty"`
 
-	// RequireSlashPrefix requires /approve and /deny prefixes (more explicit)
+	// RequireSlashPrefix accepts only /approve and /deny
 	RequireSlashPrefix bool `yaml:"require_slash_prefix,omitempty"`
 }
 
 // ShouldReactToComments returns whether to add emoji reactions to comments.
-// Defaults to true if not explicitly set.
 func (c *CommentSettings) ShouldReactToComments() bool {
-	if c == nil || c.ReactToComments == nil {
-		return true // default: react to comments
-	}
-	return *c.ReactToComments
+	return c == nil || c.ReactToComments == nil || *c.ReactToComments
 }
 
 // ShouldShowQuickActions returns whether to show the quick actions section.
-// Defaults to true if not explicitly set.
 func (c *CommentSettings) ShouldShowQuickActions() bool {
-	if c == nil || c.ShowQuickActions == nil {
-		return true // default: show quick actions
-	}
-	return *c.ShowQuickActions
+	return c == nil || c.ShowQuickActions == nil || *c.ShowQuickActions
 }
+
+// SlashOnly returns whether only slash commands count.
+func (c *CommentSettings) SlashOnly() bool { return c != nil && c.RequireSlashPrefix }
 
 // ApprovalMode defines how approvals are collected.
 type ApprovalMode string
@@ -160,17 +225,25 @@ type ApprovalMode string
 const (
 	// ApprovalModeComments uses comment-based approvals (default).
 	ApprovalModeComments ApprovalMode = "comments"
-	// ApprovalModeSubIssues creates sub-issues for each stage/approval.
+	// ApprovalModeSubIssues creates a sub-issue for each stage.
 	ApprovalModeSubIssues ApprovalMode = "sub_issues"
-	// ApprovalModeHybrid uses comments for simple stages and sub-issues for critical ones.
+	// ApprovalModeHybrid mixes both. Stages use sub-issues unless they set
+	// approval_mode: comments.
 	ApprovalModeHybrid ApprovalMode = "hybrid"
 )
 
-// SubIssueSettings configures sub-issue based approval UX.
+func (m ApprovalMode) valid() bool {
+	switch m {
+	case "", ApprovalModeComments, ApprovalModeSubIssues, ApprovalModeHybrid:
+		return true
+	}
+	return false
+}
+
+// SubIssueSettings configures sub-issue based approval.
 type SubIssueSettings struct {
 	// TitleTemplate is the template for sub-issue titles.
-	// Available variables: {{stage}}, {{version}}, {{workflow}}, {{environment}}
-	// Default: "⏳ Approve: {{stage}} for {{version}}" (changes to ✅ when approved)
+	// Available variables: {{stage}}, {{version}}, {{workflow}}, {{environment}}, {{parent_issue}}
 	TitleTemplate string `yaml:"title_template,omitempty"`
 
 	// BodyTemplate is the template for sub-issue body content.
@@ -188,18 +261,18 @@ type SubIssueSettings struct {
 
 // SubIssueProtection configures issue close protection for sub-issues.
 type SubIssueProtection struct {
-	// OnlyAssigneeCanClose requires only the assigned approver can close.
-	OnlyAssigneeCanClose bool `yaml:"only_assignee_can_close,omitempty"`
+	// RequireApprovalComment (default: true) counts only explicit approve
+	// comments. When false, an eligible approver closing the sub-issue is
+	// itself a vote, which includes merging a pull request that says
+	// "closes #N".
+	RequireApprovalComment *bool `yaml:"require_approval_comment,omitempty"`
 
-	// RequireApprovalComment requires "approve" comment before close counts.
-	RequireApprovalComment bool `yaml:"require_approval_comment,omitempty"`
-
-	// PreventParentClose prevents parent issue from being closed until all sub-issues done.
+	// PreventParentClose reopens the parent issue if it is closed while the
+	// pipeline is still pending.
 	PreventParentClose bool `yaml:"prevent_parent_close,omitempty"`
 }
 
 // GetTitleTemplate returns the title template with a sensible default.
-// Uses ⏳ for pending approval, which changes to ✅ when approved.
 func (s *SubIssueSettings) GetTitleTemplate() string {
 	if s == nil || s.TitleTemplate == "" {
 		return "⏳ Approve: {{stage}} for {{version}}"
@@ -209,20 +282,26 @@ func (s *SubIssueSettings) GetTitleTemplate() string {
 
 // GetBodyTemplate returns the body template with a sensible default.
 func (s *SubIssueSettings) GetBodyTemplate() string {
-	if s == nil || s.BodyTemplate == "" {
-		return `## Approval Request
+	if s != nil && s.BodyTemplate != "" {
+		return s.BodyTemplate
+	}
+	approve := "Comment `approve`, then close this issue."
+	if !s.RequiresApprovalComment() {
+		approve = "Close this issue. Only close it if you mean to approve."
+	}
+	return `## Approval Request
 
 **Stage:** {{stage}}
 **Version:** {{version}}
 **Parent Issue:** #{{parent_issue}}
 
+Stages are approved in order. Votes count once the previous stage is approved.
+
 ### To Approve
-Close this issue to approve the {{stage}} deployment.
+` + approve + `
 
 ### To Deny
-Comment ` + "`deny`" + ` with a reason, then close.`
-	}
-	return s.BodyTemplate
+Comment ` + "`/deny your reason`" + `, then close this issue.`
 }
 
 // GetLabels returns the labels to apply to sub-issues.
@@ -234,65 +313,67 @@ func (s *SubIssueSettings) GetLabels() []string {
 	return labels
 }
 
+// RequiresApprovalComment reports whether closing alone is not a vote.
+func (s *SubIssueSettings) RequiresApprovalComment() bool {
+	return s == nil || s.Protection == nil || s.Protection.RequireApprovalComment == nil || *s.Protection.RequireApprovalComment
+}
+
+// PreventsParentClose reports whether a pending parent must stay open.
+func (s *SubIssueSettings) PreventsParentClose() bool {
+	return s != nil && s.Protection != nil && s.Protection.PreventParentClose
+}
+
+// ClosesRemaining reports whether a denial closes the other sub-issues.
+func (s *SubIssueSettings) ClosesRemaining() bool { return s != nil && s.AutoCloseRemaining }
+
 // PipelineConfig defines a progressive deployment pipeline.
 type PipelineConfig struct {
-	Stages         []PipelineStage `yaml:"stages"`                     // Ordered list of deployment stages
-	TrackPRs       bool            `yaml:"track_prs,omitempty"`        // Include PRs in release tracking
-	TrackCommits   bool            `yaml:"track_commits,omitempty"`    // Include commits in release tracking
-	CompareFromTag string          `yaml:"compare_from_tag,omitempty"` // Tag pattern to compare from (e.g., "v*")
+	Stages       []PipelineStage `yaml:"stages"`                  // Ordered list of deployment stages
+	TrackPRs     bool            `yaml:"track_prs,omitempty"`     // List the release's PRs in the issue
+	TrackCommits bool            `yaml:"track_commits,omitempty"` // List the release's commits in the issue
 
-	// ShowMermaidDiagram controls whether to show a Mermaid flowchart diagram
-	// visualizing the pipeline stages in the approval issue. Defaults to true.
+	// ShowMermaidDiagram shows a flowchart in the issue (default: true).
 	ShowMermaidDiagram *bool `yaml:"show_mermaid_diagram,omitempty"`
 
 	// ReleaseStrategy defines how release candidates are selected.
-	// Supports: "tag" (default), "branch", "label", "milestone"
 	ReleaseStrategy ReleaseStrategyConfig `yaml:"release_strategy,omitempty"`
 }
 
 // ShouldShowMermaidDiagram returns whether to show the Mermaid diagram.
-// Defaults to true if not explicitly set.
 func (p *PipelineConfig) ShouldShowMermaidDiagram() bool {
-	if p.ShowMermaidDiagram == nil {
-		return true // default: show the diagram
-	}
-	return *p.ShowMermaidDiagram
+	return p.ShowMermaidDiagram == nil || *p.ShowMermaidDiagram
 }
 
 // PipelineStage defines a single stage in a deployment pipeline.
 type PipelineStage struct {
 	Name        string   `yaml:"name"`                   // Stage name (e.g., "dev", "qa", "prod")
-	Environment string   `yaml:"environment,omitempty"`  // GitHub environment name
+	Environment string   `yaml:"environment,omitempty"`  // Environment name, shown in sub-issues
 	Policy      string   `yaml:"policy,omitempty"`       // Policy for this stage
-	Approvers   []string `yaml:"approvers,omitempty"`    // Inline approvers (alternative to policy)
+	Approvers   []string `yaml:"approvers,omitempty"`    // Inline approvers, all required (alternative to policy)
 	OnApproved  string   `yaml:"on_approved,omitempty"`  // Comment to post when stage is approved
 	CreateTag   bool     `yaml:"create_tag,omitempty"`   // Create tag at this stage
-	IsFinal     bool     `yaml:"is_final,omitempty"`     // If true, close issue after this stage
-	AutoApprove bool     `yaml:"auto_approve,omitempty"` // If true, automatically approve this stage without human intervention
+	IsFinal     bool     `yaml:"is_final,omitempty"`     // Close the issue after this stage (last stage only)
+	AutoApprove bool     `yaml:"auto_approve,omitempty"` // Approve without human intervention
 
 	// ApprovalMode overrides the workflow-level approval mode for this stage.
-	// Useful for hybrid mode where production uses sub-issues but dev uses comments.
 	ApprovalMode ApprovalMode `yaml:"approval_mode,omitempty"`
 }
 
-// GetApprovalMode returns the effective approval mode for this stage.
-// Uses the stage-level override if set, otherwise falls back to workflow default.
-func (s *PipelineStage) GetApprovalMode(workflowDefault ApprovalMode) ApprovalMode {
-	if s.ApprovalMode != "" {
-		return s.ApprovalMode
-	}
-	return workflowDefault
+// Requirement returns what it takes to approve this stage.
+func (s *PipelineStage) Requirement() Requirement {
+	return Requirement{Policy: s.Policy, Approvers: s.Approvers}
 }
 
-// UsesSubIssue returns true if this stage should use a sub-issue for approval.
+// UsesSubIssue returns true if this stage is approved through a sub-issue.
 func (s *PipelineStage) UsesSubIssue(workflowDefault ApprovalMode) bool {
-	mode := s.GetApprovalMode(workflowDefault)
+	if s.AutoApprove {
+		return false
+	}
+	mode := s.ApprovalMode
+	if mode == "" {
+		mode = workflowDefault
+	}
 	return mode == ApprovalModeSubIssues || mode == ApprovalModeHybrid
-}
-
-// IsPipeline returns true if this workflow uses a progressive pipeline.
-func (w *Workflow) IsPipeline() bool {
-	return w.Pipeline != nil && len(w.Pipeline.Stages) > 0
 }
 
 // Requirement defines one approval path. Multiple requirements form OR logic.
@@ -304,6 +385,14 @@ type Requirement struct {
 	RequireAll   bool     `yaml:"require_all,omitempty"`   // ALL must approve (overrides policy)
 }
 
+// Name returns a human-readable name for the requirement.
+func (r Requirement) Name() string {
+	if r.Policy != "" {
+		return r.Policy
+	}
+	return "custom"
+}
+
 // IssueConfig defines how approval issues are created.
 type IssueConfig struct {
 	Title               string   `yaml:"title,omitempty"`
@@ -313,20 +402,24 @@ type IssueConfig struct {
 	AssigneesFromPolicy bool     `yaml:"assignees_from_policy,omitempty"`
 }
 
-// ActionConfig defines actions to take on approval/denial.
-type ActionConfig struct {
-	CreateTag  bool   `yaml:"create_tag,omitempty"`
-	CloseIssue bool   `yaml:"close_issue,omitempty"`
-	Comment    string `yaml:"comment,omitempty"`
-
-	// Tagging configuration
-	Tagging TaggingConfig `yaml:"tagging,omitempty"`
+// ApprovedConfig defines actions to take once a request is fully approved.
+type ApprovedConfig struct {
+	CreateTag  bool          `yaml:"create_tag,omitempty"`
+	CloseIssue bool          `yaml:"close_issue,omitempty"`
+	Comment    string        `yaml:"comment,omitempty"`
+	Tagging    TaggingConfig `yaml:"tagging,omitempty"`
 }
 
-// OnClosedConfig defines actions when an approval issue is manually closed.
+// DeniedConfig defines actions to take on denial.
+type DeniedConfig struct {
+	CloseIssue bool   `yaml:"close_issue,omitempty"`
+	Comment    string `yaml:"comment,omitempty"`
+}
+
+// OnClosedConfig defines actions when an approval issue is closed.
 type OnClosedConfig struct {
-	DeleteTag bool   `yaml:"delete_tag,omitempty"` // Delete the associated tag if issue is closed without approval
-	Comment   string `yaml:"comment,omitempty"`    // Comment to post when issue is closed
+	DeleteTag bool   `yaml:"delete_tag,omitempty"` // Delete the tag if the issue is closed before full approval
+	Comment   string `yaml:"comment,omitempty"`    // Comment to post when the issue is closed
 }
 
 // TaggingConfig defines how tags are created for a workflow.
@@ -339,9 +432,7 @@ type TaggingConfig struct {
 }
 
 // IsEnabled returns true if tagging is enabled for this workflow.
-func (t TaggingConfig) IsEnabled() bool {
-	return t.Enabled || t.StartVersion != ""
-}
+func (t TaggingConfig) IsEnabled() bool { return t.Enabled || t.StartVersion != "" }
 
 // GetPrefix returns the version prefix (e.g., "v" or "").
 // Inferred from StartVersion if not explicitly set.
@@ -349,14 +440,10 @@ func (t TaggingConfig) GetPrefix() string {
 	if t.Prefix != "" {
 		return t.Prefix
 	}
-	// Infer from start_version
-	if t.StartVersion != "" {
-		if len(t.StartVersion) > 0 && (t.StartVersion[0] == 'v' || t.StartVersion[0] == 'V') {
-			return "v"
-		}
+	if t.StartVersion != "" && t.StartVersion == trimV(t.StartVersion) {
 		return ""
 	}
-	return "v" // Default to v prefix
+	return "v"
 }
 
 // GetStartVersion returns the starting version without prefix.
@@ -364,47 +451,25 @@ func (t TaggingConfig) GetStartVersion() string {
 	if t.StartVersion == "" {
 		return "0.0.0"
 	}
-	v := t.StartVersion
-	if len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
-		return v[1:]
-	}
-	return v
-}
-
-// GetAutoIncrement returns the auto-increment type (major, minor, patch, or "").
-func (t TaggingConfig) GetAutoIncrement() string {
-	switch t.AutoIncrement {
-	case "major", "minor", "patch":
-		return t.AutoIncrement
-	default:
-		return ""
-	}
+	return trimV(t.StartVersion)
 }
 
 // FormatTag formats a version number as a complete tag.
 func (t TaggingConfig) FormatTag(version string) string {
-	// Remove any existing prefix from version
-	v := version
-	if len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
-		v = v[1:]
+	return t.EnvPrefix + t.GetPrefix() + trimV(version)
+}
+
+func trimV(s string) string {
+	if s != "" && (s[0] == 'v' || s[0] == 'V') {
+		return s[1:]
 	}
-	return t.EnvPrefix + t.GetPrefix() + v
+	return s
 }
 
-// SemverConfig defines semantic versioning behavior.
+// SemverConfig defines semantic version validation.
 type SemverConfig struct {
-	Prefix          string     `yaml:"prefix,omitempty"`
-	Strategy        string     `yaml:"strategy,omitempty"`
-	Auto            AutoConfig `yaml:"auto,omitempty"`
-	Validate        bool       `yaml:"validate,omitempty"`
-	AllowPrerelease bool       `yaml:"allow_prerelease,omitempty"`
-}
-
-// AutoConfig defines label-based auto-increment settings.
-type AutoConfig struct {
-	MajorLabels []string `yaml:"major_labels,omitempty"`
-	MinorLabels []string `yaml:"minor_labels,omitempty"`
-	PatchLabels []string `yaml:"patch_labels,omitempty"`
+	Validate        bool `yaml:"validate,omitempty"`
+	AllowPrerelease bool `yaml:"allow_prerelease,omitempty"`
 }
 
 // Duration is a wrapper for time.Duration that supports YAML unmarshaling.
@@ -413,14 +478,10 @@ type Duration struct {
 }
 
 // UnmarshalYAML implements yaml.Unmarshaler for Duration.
-func (d *Duration) UnmarshalYAML(unmarshal func(interface{}) error) error {
+func (d *Duration) UnmarshalYAML(unmarshal func(any) error) error {
 	var s string
 	if err := unmarshal(&s); err != nil {
 		return err
-	}
-	if s == "" {
-		d.Duration = 0
-		return nil
 	}
 	duration, err := time.ParseDuration(s)
 	if err != nil {
@@ -430,21 +491,8 @@ func (d *Duration) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	return nil
 }
 
-// Name returns a human-readable name for the requirement.
-func (r Requirement) Name() string {
-	if r.Policy != "" {
-		return r.Policy
-	}
-	if len(r.Approvers) > 0 {
-		return "custom"
-	}
-	return "unknown"
-}
-
 // IsTeam returns true if the approver is a team reference (team:org/name).
-func IsTeam(approver string) bool {
-	return len(approver) > 5 && approver[:5] == "team:"
-}
+func IsTeam(approver string) bool { return len(approver) > 5 && approver[:5] == "team:" }
 
 // ParseTeam extracts the team slug from a team reference.
 func ParseTeam(approver string) string {
