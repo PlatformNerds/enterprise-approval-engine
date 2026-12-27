@@ -263,7 +263,9 @@ func (s *Server) graphql(in obj) obj {
 			nodes = append(nodes, nil)
 			continue
 		}
-		nodes = append(nodes, obj{"id": id, "lastEditedAt": c.LastEdited, "includesCreatedEdit": c.LastEdited != nil})
+		// Here, bots don't have the suffix that they have in the REST API.
+		author := obj{"login": strings.TrimSuffix(c.User, "[bot]")}
+		nodes = append(nodes, obj{"id": id, "author": author, "lastEditedAt": c.LastEdited, "includesCreatedEdit": c.LastEdited != nil})
 	}
 	return obj{"data": obj{"nodes": nodes}}
 }
@@ -325,6 +327,11 @@ func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
 		return 200, out
 	}
 	if len(parts) == 2 && parts[0] == "users" {
+		// The REST API only knows "github-actions[bot]". Without the suffix, there
+		// is no such user, or it is somebody else.
+		if parts[1] == "github-actions" {
+			return missing()
+		}
 		return 200, s.user(parts[1])
 	}
 	if len(parts) < 3 || parts[0] != "repos" {
@@ -517,7 +524,12 @@ func (s *Server) issues(r *http.Request, rest []string, in obj) (int, any) {
 
 func (s *Server) artifacts(r *http.Request, issue int, rest []string, in obj) (int, any) {
 	render := func(a *Artifact, withVersions bool) obj {
-		out := obj{"id": a.ID, "number": a.Number, "name": a.Name, "type": a.Type, "body": a.Versions[len(a.Versions)-1],
+		// These are the fields of a real answer. Only the versions, which come
+		// with a single artifact, tell if it was edited.
+		body := a.Versions[len(a.Versions)-1]
+		out := obj{"id": a.ID, "number": a.Number, "name": a.Name, "type": a.Type, "body": body, "body_html": "<p>rendered</p>", "description": "",
+			"creator": s.user("github-actions[bot]"), "updated_by_actor": s.user("github-actions[bot]"),
+			"created_at": s.clock, "updated_at": s.clock,
 			"html_url": fmt.Sprintf("%s/%s/issues/%d/artifacts/%d", s.URL, Repo, issue, a.Number)}
 		if withVersions {
 			versions := []obj{}
@@ -531,6 +543,9 @@ func (s *Server) artifacts(r *http.Request, issue int, rest []string, in obj) (i
 	if len(rest) == 0 {
 		if r.Method != http.MethodPost {
 			return missing()
+		}
+		if str(in, "name") == "" {
+			return 422, obj{"message": "Invalid request.\n\n\"name\" wasn't supplied."}
 		}
 		a := &Artifact{Number: len(s.Artifacts[issue]) + 1, ID: s.id(), Name: str(in, "name"), Type: str(in, "type"), Versions: []string{str(in, "body")}}
 		s.Artifacts[issue] = append(s.Artifacts[issue], a)

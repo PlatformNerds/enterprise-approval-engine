@@ -495,6 +495,16 @@ func TestReview1_EditsInTheSameSecondAreSeen(t *testing.T) {
 	assert.Zero(t, w.gh.TagCount())
 }
 
+// GraphQL calls github-actions[bot] "github-actions", which may be the name of
+// somebody else in the REST API. So the action must know people from there only.
+func TestReview1_GraphQLNamesAreNotUsed(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [acme, 'acme[bot]'], min_approvals: 1}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	n := w.request("version=v1.0.0")
+	out := w.vote(n, "acme[bot]", "approve")
+	assert.Equal(t, "approved", out["status"])
+	assert.Equal(t, "acme[bot]", out["approvers"])
+}
+
 func TestReview1_UnknownEditHistoryFailsClosed(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0")
@@ -521,6 +531,7 @@ func TestReview2_RequestsNeedAPerson(t *testing.T) {
 		env   []string
 	}{
 		"dispatched with GITHUB_TOKEN":     {nil, append(bot, "GITHUB_EVENT_NAME=workflow_dispatch")},
+		"a bot's name without the suffix":  {nil, []string{"GITHUB_ACTOR=github-actions"}},
 		"repository_dispatch by an app":    {nil, []string{"GITHUB_ACTOR=acme-app[bot]", "GITHUB_EVENT_NAME=repository_dispatch"}},
 		"re-run by a bot":                  {nil, []string{"GITHUB_TRIGGERING_ACTOR=acme-app[bot]"}},
 		"schedule":                         {nil, []string{"GITHUB_EVENT_NAME=schedule"}},

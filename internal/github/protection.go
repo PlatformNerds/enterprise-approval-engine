@@ -13,7 +13,8 @@ import (
 type Protection struct {
 	Branch string
 	// Unavailable means that the plan has no protected branches for this
-	// repository. It has no environment secrets then either.
+	// repository. GitHub says that it has no environment secrets then either,
+	// though they have been seen to work.
 	Unavailable bool
 	// Protected means there is a protection rule, or a ruleset that restricts
 	// updates. It doesn't say how good it is.

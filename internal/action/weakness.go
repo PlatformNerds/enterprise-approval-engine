@@ -15,8 +15,8 @@ func (h *Handler) weakness(ctx context.Context) string {
 	case err != nil:
 		return ""
 	case p.Unavailable:
-		return "this repository is private, and its plan has no protected branches or environment secrets. Anyone with write access can read " +
-			"the secrets of this repository and change its workflows, so they can forge approvals. See docs/PRIVATE_REPOSITORIES.md for what helps"
+		return "this repository is private, and its plan has no protected branches. Anyone with write access can push to " + p.Branch +
+			", change the workflows there and use them to read the signing key, so they can forge approvals. See docs/PRIVATE_REPOSITORIES.md for what helps"
 	case !p.Protected:
 		return fmt.Sprintf("branch %s is not protected: anyone with write access can change the workflows there, and the approval policy if it is in this repository", p.Branch)
 	}
