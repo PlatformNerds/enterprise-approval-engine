@@ -41,12 +41,13 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	if err := h.checkVersion(ctx, workflow, state); err != nil {
 		return nil, err
 	}
+	var announcements []string
 	if workflow.IsPipeline() {
 		if err := h.addReleaseContents(ctx, state, workflow.Pipeline); err != nil {
 			return nil, err
 		}
 		state.Pipeline = stageNames(workflow)
-		h.skipAutoStages(state, workflow.Pipeline)
+		_, announcements = h.skipAutoStages(state, workflow.Pipeline)
 	}
 
 	visible, err := h.renderBody(workflow, state, nil)
@@ -73,6 +74,9 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	if err := h.activate(ctx, r); err != nil {
 		err = fmt.Errorf("failed to set up issue #%d: %w", issue.Number, err)
 		return nil, h.abandon(ctx, r, err)
+	}
+	for _, text := range announcements {
+		h.comment(ctx, issue.Number, text)
 	}
 	return r.result(statusPending, fmt.Sprintf("Created approval issue #%d.", issue.Number)), nil
 }

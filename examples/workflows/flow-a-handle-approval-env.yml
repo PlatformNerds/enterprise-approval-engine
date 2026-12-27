@@ -3,9 +3,9 @@
 #
 # REVIEWER_PAT belongs to a required reviewer of the environments, because the
 # workflow token cannot approve them. Use a fine-grained token with access to
-# this repository only and Deployments: write. Anyone who can read it can approve
-# deployments, so keep it in the approval-engine environment, never in the
-# repository's own secrets.
+# this repository only, Actions: read and Deployments: write. Anyone who can read
+# it can approve deployments, so keep it in the approval-engine environment, never
+# in the repository's own secrets.
 name: "Flow A: Handle Approval"
 
 on:

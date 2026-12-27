@@ -1,183 +1,68 @@
-# Team Support
+# Teams
 
-Use GitHub teams in your approval policies.
+`GITHUB_TOKEN` cannot read team members. To use teams as approvers, give the action the token of a GitHub App.
 
-## Table of Contents
+## 1. Create the app
 
-- [Overview](#overview)
-- [Why a GitHub App is Required](#why-a-github-app-is-required)
-- [Creating a GitHub App](#creating-a-github-app)
-- [Configuring the App](#configuring-the-app)
-- [Using Team Approvers](#using-team-approvers)
-- [Workflow Configuration](#workflow-configuration)
-- [Troubleshooting](#troubleshooting)
+In your organization, go to **Settings → Developer settings → GitHub Apps → New GitHub App**. Turn off **Webhook → Active** and set these permissions:
 
-## Overview
+| Permission | Access | Needed for |
+|------------|--------|------------|
+| Organization: Members | Read | Teams |
+| Repository: Issues | Read and write | Everything |
+| Repository: Contents | Read and write | Tags. Otherwise read. |
+| Repository: Pull requests | Read | `track_prs`. Write, to remove release labels. |
 
-To use GitHub teams as approvers, you need a GitHub App token. The standard `GITHUB_TOKEN` cannot list team members due to permission limitations.
+The action uses one token for everything, so the app needs the repository permissions as well.
 
-## Why a GitHub App is Required
+Create the app, note its **Client ID**, generate a private key, and install the app on your repositories.
 
-| Token Type | Can List Team Members | Reason |
-|------------|----------------------|--------|
-| `GITHUB_TOKEN` | No | Scoped to repository, not organization |
-| Personal Access Token | Yes | Works but tied to a user account |
-| **GitHub App** | **Yes** | Recommended: not tied to a user, fine-grained permissions |
+## 2. Store the key
 
-## Creating a GitHub App
+Add the private key to the `approval-engine` environment, next to the signing key, and the client ID as a repository variable:
 
-1. Go to **Organization Settings** → **Developer settings** → **GitHub Apps**
-2. Click **New GitHub App**
-3. Fill in:
-   - **Name**: `Approval Engine` (or similar)
-   - **Homepage URL**: Your repository URL
-   - **Webhook**: Uncheck "Active" (not needed)
-4. Set permissions:
-   - **Organization permissions** → **Members**: `Read-only`
-5. Click **Create GitHub App**
-6. Note the **App ID** (shown on the app page)
-7. Generate a **private key** and download it
+```bash
+gh secret set APPROVAL_APP_PRIVATE_KEY --env approval-engine < private-key.pem
+gh variable set APPROVAL_APP_CLIENT_ID --body "the client ID"
+```
 
-## Configuring the App
+## 3. Use the token
 
-### Install the App
-
-1. On the App page, click **Install App**
-2. Select your organization
-3. Choose **All repositories** or select specific ones
-4. Click **Install**
-
-### Add Secrets to Repository
-
-Add these to your repository:
-- `APP_ID`: The App ID (add as a **variable**, not secret)
-- `APP_PRIVATE_KEY`: The private key contents (add as a **secret**)
-
-## Using Team Approvers
-
-Reference teams with the `team:` prefix:
+In each workflow that uses the action, create a token and pass it on. The job needs `environment: approval-engine` as in the [examples](EXAMPLES.md).
 
 ```yaml
-# .github/approvals.yml
-policies:
-  # Single team
-  platform-team:
-    approvers:
-      - team:platform-engineers
-    min_approvals: 2
+steps:
+  - id: app-token
+    uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+    with:
+      client-id: ${{ vars.APPROVAL_APP_CLIENT_ID }}
+      private-key: ${{ secrets.APPROVAL_APP_PRIVATE_KEY }}
 
-  # Mixed users and teams
+  - uses: PlatformNerds/enterprise-approval-engine@v1
+    with:
+      action: process-comment
+      token: ${{ steps.app-token.outputs.token }}
+      state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
+```
+
+A tag that is created with an app token does start workflows that run on tag pushes, unlike one created with `GITHUB_TOKEN`.
+
+## 4. Name the teams
+
+Use the slug from the team's URL, `github.com/orgs/ORG/teams/SLUG`:
+
+```yaml
+policies:
   production:
     approvers:
       - team:sre
-      - tech-lead
-      - security-lead
-    min_approvals: 2
-
-  # Multiple teams
-  security-review:
-    approvers:
       - team:security
-      - team:compliance
-    min_approvals: 1
+      - tech-lead
+    min_approvals: 2
 ```
 
-### Team Slug Format
-
-Use the team **slug**, not the display name:
-
-| Display Name | Slug | Config Value |
-|--------------|------|--------------|
-| Platform Engineers | platform-engineers | `team:platform-engineers` |
-| SRE Team | sre-team | `team:sre-team` |
-| Security & Compliance | security-compliance | `team:security-compliance` |
-
-Find the slug in your team's URL: `github.com/orgs/ORG/teams/SLUG`
-
-## Workflow Configuration
-
-### Handle Approval Comments
-
-```yaml
-name: Handle Approval Comments
-
-on:
-  issue_comment:
-    types: [created]
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  process:
-    if: contains(github.event.issue.labels.*.name, 'approval-required')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # Generate GitHub App token
-      - uses: actions/create-github-app-token@v2
-        id: app-token
-        with:
-          app-id: ${{ vars.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      # Use the app token for team membership checks
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        with:
-          action: process-comment
-          issue_number: ${{ github.event.issue.number }}
-          token: ${{ steps.app-token.outputs.token }}
-```
-
-### Request Approval (Optional App Token)
-
-For the `request` action, an App token is only needed if you want to resolve team members for the issue assignees:
-
-```yaml
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  with:
-    action: request
-    workflow: deploy
-    version: ${{ inputs.version }}
-    token: ${{ secrets.GITHUB_TOKEN }}  # Standard token works here
-```
-
-## Troubleshooting
-
-### "Unable to list team members"
-
-**Cause:** Token doesn't have permission to list team members.
-
-**Solution:** Use a GitHub App token as shown above.
-
-### "Team not found"
-
-**Cause:** Team slug is incorrect or team doesn't exist.
-
-**Solution:** Verify the slug in the team URL: `github.com/orgs/ORG/teams/SLUG`
-
-### "User is not a member of the organization"
-
-**Cause:** The commenter is not in the organization.
-
-**Solution:** Team membership is checked via organization membership. The user must be an org member.
-
-### App token not working
-
-**Checklist:**
-1. App is installed on the organization
-2. App has `Organization > Members: Read` permission
-3. `APP_ID` is set as a variable (not secret)
-4. `APP_PRIVATE_KEY` contains the full private key including headers
-
-### Permission denied errors
-
-The App needs these minimum permissions:
-- **Organization permissions** → **Members**: `Read-only`
-
-To update permissions after creation:
-1. Go to the App settings
-2. Update permissions
-3. **Reinstall** the App (required for permission changes)
+- Members of child teams count too.
+- `team:org/slug` names a team of another organization. An app token only works for the organization it was created for, so this needs another kind of token.
+- Membership is read when votes are processed. Someone who leaves the team before the request is approved no longer counts.
+- With `require_all`, every member must approve. An empty team can never approve.
+- If a team cannot be read, the action fails. It does not skip the team.

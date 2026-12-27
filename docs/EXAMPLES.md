@@ -1,503 +1,82 @@
-# Workflow Examples
+# Examples
 
-Complete, copy-paste-ready workflow examples.
+Each example is a complete file. Copy it to `.github/workflows/`, and set up the [signing key](../README.md#1-add-a-signing-key) first. Workflows that react to comments and issues only run from the default branch.
 
-## Table of Contents
+| File | Purpose |
+|------|---------|
+| [approvals-minimal.yml](../examples/approvals-minimal.yml) | The smallest useful config |
+| [approvals.yml](../examples/approvals.yml) | A config that uses most settings |
+| [approvals-with-templates.yml](../examples/approvals-with-templates.yml) | Tags and issue templates per environment |
+| [request-approval.yml](../examples/workflows/request-approval.yml) | Opens a request |
+| [handle-approval-comment.yml](../examples/workflows/handle-approval-comment.yml) | Processes votes |
+| [handle-sub-issue.yml](../examples/workflows/handle-sub-issue.yml) | Needed for [sub-issues](PIPELINES.md#sub-issues) |
+| [handle-issue-close.yml](../examples/workflows/handle-issue-close.yml) | Cancels requests; needed for `on_closed` and `prevent_parent_close` |
 
-- [Minimal Example](#minimal-example)
-- [Event-Driven Pattern](#event-driven-pattern)
-- [Blocking Pattern](#blocking-pattern)
-- [Multi-Environment Promotion](#multi-environment-promotion)
-- [Full-Featured Request](#full-featured-request)
-- [Team Support with GitHub App](#team-support-with-github-app)
-- [Using Outputs in Subsequent Jobs](#using-outputs-in-subsequent-jobs)
-- [Handle Issue Close Events](#handle-issue-close-events)
+**Use one comment handler per repository.** `handle-approval-comment.yml`, `flow-a-handle-approval-env.yml` and `flow-b-handle-approval.yml` all answer the same comments.
 
-## Minimal Example
+Every handler has a `concurrency` group with `queue: max`, so votes on a request are processed one at a time. Keep that setting: by default GitHub cancels all but the newest waiting run, which would drop votes.
 
-The quickest path to a working approval workflow:
+## Flow B: deploy once approved
 
-**1. Create `.github/approvals.yml`:**
+Use this if approval issues are your only gate. It works on every GitHub plan that has environments.
+
+```text
+flow-b-request-deployment.yml → issue → /approve
+  → flow-b-handle-approval.yml → flow-b-deploy.yml
+```
+
+1. Copy [flow-b-request-deployment.yml](../examples/workflows/flow-b-request-deployment.yml), [flow-b-handle-approval.yml](../examples/workflows/flow-b-handle-approval.yml) and [flow-b-deploy.yml](../examples/workflows/flow-b-deploy.yml).
+2. Create `staging` and `production` environments without required reviewers. **Limit their deployment branches to the default branch**, or a workflow on another branch can use their secrets without any approval.
+3. Bind the workflows in `approvals.yml` to them:
 
 ```yaml
-version: 1
-
-policies:
-  approvers:
-    approvers: [alice, bob]
-    min_approvals: 1
-
 workflows:
-  deploy:
-    require:
-      - policy: approvers
-    on_approved:
-      create_tag: true
-      close_issue: true
-```
-
-**2. Create `.github/workflows/request-approval.yml`:**
-
-```yaml
-name: Request Approval
-
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        required: true
-        type: string
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  request:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        with:
-          action: request
-          workflow: deploy
-          version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-```
-
-**3. Create `.github/workflows/handle-approval.yml`:**
-
-```yaml
-name: Handle Approval
-
-on:
-  issue_comment:
-    types: [created]
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  process:
-    if: |
-      github.event.issue.pull_request == null &&
-      contains(github.event.issue.labels.*.name, 'approval-required')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        with:
-          action: process-comment
-          issue_number: ${{ github.event.issue.number }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-```
-
-**That's it!** Trigger the workflow, then approve by commenting `approve` on the issue.
-
-## Event-Driven Pattern
-
-The recommended pattern for most use cases. Approval is decoupled from deployment.
-
-**request-approval.yml:**
-
-```yaml
-name: Request Deployment Approval
-
-on:
-  workflow_dispatch:
-    inputs:
-      environment:
-        type: choice
-        options: [staging, production]
-      version:
-        required: true
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  request:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: approval
-        with:
-          action: request
-          workflow: ${{ inputs.environment }}-deploy
-          version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Summary
-        run: |
-          echo "## Approval Request Created" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue:** ${{ steps.approval.outputs.issue_url }}" >> $GITHUB_STEP_SUMMARY
-```
-
-**handle-approval.yml:**
-
-```yaml
-name: Handle Approval Comments
-
-on:
-  issue_comment:
-    types: [created]
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  process:
-    if: |
-      github.event.issue.pull_request == null &&
-      contains(github.event.issue.labels.*.name, 'approval-required')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: process
-        with:
-          action: process-comment
-          issue_number: ${{ github.event.issue.number }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Trigger Deployment
-        if: steps.process.outputs.status == 'approved'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh workflow run deploy.yml \
-            -f version=${{ steps.process.outputs.tag }}
-```
-
-## Blocking Pattern
-
-Workflow waits for approval before proceeding. Consumes runner minutes while waiting.
-
-```yaml
-name: Deploy with Blocking Approval
-
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        required: true
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  request-approval:
-    runs-on: ubuntu-latest
-    outputs:
-      issue_number: ${{ steps.request.outputs.issue_number }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: request
-        with:
-          action: request
-          workflow: production-deploy
-          version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  wait-for-approval:
-    needs: request-approval
-    runs-on: ubuntu-latest
-    outputs:
-      status: ${{ steps.check.outputs.status }}
-      tag: ${{ steps.check.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: check
-        with:
-          action: check
-          issue_number: ${{ needs.request-approval.outputs.issue_number }}
-          wait: 'true'           # Poll until approved/denied
-          timeout: '4h'          # Max wait time
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  deploy:
-    needs: [request-approval, wait-for-approval]
-    if: needs.wait-for-approval.outputs.status == 'approved'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy
-        run: echo "Deploying ${{ needs.wait-for-approval.outputs.tag }}"
-```
-
-## Multi-Environment Promotion
-
-Different approval requirements per environment:
-
-**.github/approvals.yml:**
-
-```yaml
-version: 1
-
-policies:
-  dev-team:
-    approvers: [dev1, dev2, dev3]
-    min_approvals: 1
-
-  qa-team:
-    approvers: [qa1, qa2]
-    min_approvals: 1
-
-  prod-team:
-    approvers: [team:sre, tech-lead]
-    min_approvals: 2
-
-workflows:
-  dev-deploy:
+  staging-deploy:
+    environment: staging
     require:
       - policy: dev-team
-    on_approved:
-      tagging:
-        enabled: true
-        auto_increment: patch
-        env_prefix: "dev-"
-      close_issue: true
-
-  staging-deploy:
-    require:
-      - policy: qa-team
-    on_approved:
-      tagging:
-        enabled: true
-        auto_increment: minor
-        env_prefix: "staging-"
-      close_issue: true
-
   production-deploy:
+    environment: production
     require:
-      - policy: prod-team
+      - policy: production-gate
     on_approved:
       create_tag: true
-      close_issue: true
-    on_closed:
-      delete_tag: false  # Never delete production tags
 ```
 
-## Full-Featured Request
+The deploy workflow only takes the issue number. It reads the version, environment and commit from the signed approval, so starting it by hand cannot deploy anything that was not approved. It can deploy an approved request again.
 
-Request workflow with Jira integration and deployment tracking:
+## Flow A: required reviewers
 
-```yaml
-name: Request Production Deployment
+Use this if your environments already have required reviewers. The deploy job waits at the environment, and approving the issue also approves the environment.
 
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version to deploy'
-        required: true
-      environment:
-        description: 'Target environment'
-        required: true
-        type: choice
-        options: [staging, production]
+1. Copy [flow-a-deploy-with-env-approval.yml](../examples/workflows/flow-a-deploy-with-env-approval.yml) and [flow-a-handle-approval-env.yml](../examples/workflows/flow-a-handle-approval-env.yml).
+2. Create `staging` and `production` environments with required reviewers, and limit their deployment branches to the default branch.
+3. Add `APPROVAL_SIGNING_KEY` to both, with the same value as in `approval-engine`.
+4. Create a fine-grained token of one of the required reviewers, with access to this repository only and the permissions **Actions: read** and **Deployments: write**. Add it as `REVIEWER_PAT` to `approval-engine`. Whoever can read this token can approve deployments.
 
-permissions:
-  contents: write
-  issues: write
-  deployments: write
+If an environment has **Prevent self-review** on, the token's owner cannot have started the deployment.
 
-jobs:
-  request:
-    runs-on: ubuntu-latest
-    outputs:
-      issue_number: ${{ steps.approval.outputs.issue_number }}
-      issue_url: ${{ steps.approval.outputs.issue_url }}
-      deployment_id: ${{ steps.approval.outputs.deployment_id }}
-      jira_issues: ${{ steps.approval.outputs.jira_issues }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # Needed for commit comparison
+The deploy job checks the signed approval first, because reviewers can also approve the environment directly. GitHub cancels jobs that wait for more than 30 days.
 
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: approval
-        with:
-          action: request
-          workflow: ${{ inputs.environment }}-deploy
-          version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # Jira integration
-          jira_base_url: https://mycompany.atlassian.net
-          jira_user_email: ${{ secrets.JIRA_EMAIL }}
-          jira_api_token: ${{ secrets.JIRA_API_TOKEN }}
-          # Deployment tracking
-          create_deployment: 'true'
-          deployment_environment: ${{ inputs.environment }}
-          deployment_environment_url: https://${{ inputs.environment }}.myapp.com
+## Blocking
 
-      - name: Summary
-        run: |
-          echo "## Approval Request Created" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue:** #${{ steps.approval.outputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **URL:** ${{ steps.approval.outputs.issue_url }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Jira Issues:** ${{ steps.approval.outputs.jira_issues }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Commits:** ${{ steps.approval.outputs.commits_count }}" >> $GITHUB_STEP_SUMMARY
-```
+[blocking-approval.yml](../examples/workflows/blocking-approval.yml) requests approval and waits in the same job. It is the simplest to set up and needs no comment handler, as long as the workflow is not a pipeline and creates no tag. The job uses runner minutes while it waits, and GitHub stops it after 6 hours.
 
-## Team Support with GitHub App
+## Check before a deployment
 
-Use a GitHub App for team membership checks:
+Any job can verify an approval. This fails unless the request is approved, and is for this version and environment:
 
 ```yaml
-name: Handle Approval Comments
-
-on:
-  issue_comment:
-    types: [created]
-
-permissions:
-  contents: write
-  issues: write
-
-jobs:
-  process:
-    if: |
-      github.event.issue.pull_request == null &&
-      contains(github.event.issue.labels.*.name, 'approval-required')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # Generate GitHub App token for team membership checks
-      - uses: actions/create-github-app-token@v2
-        id: app-token
-        with:
-          app-id: ${{ vars.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: process
-        with:
-          action: process-comment
-          issue_number: ${{ github.event.issue.number }}
-          token: ${{ steps.app-token.outputs.token }}
-          # Optional: Update Jira Fix Version on approval
-          jira_base_url: https://mycompany.atlassian.net
-          jira_user_email: ${{ secrets.JIRA_EMAIL }}
-          jira_api_token: ${{ secrets.JIRA_API_TOKEN }}
-
-      - name: Trigger Deployment
-        if: steps.process.outputs.status == 'approved'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'deploy.yml',
-              ref: 'main',
-              inputs: { version: '${{ steps.process.outputs.tag }}' }
-            });
-```
-
-## Using Outputs in Subsequent Jobs
-
-Pass approval outputs to downstream jobs:
-
-```yaml
-name: Deploy with Approval
-
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        required: true
-
-jobs:
-  approval:
-    runs-on: ubuntu-latest
-    outputs:
-      status: ${{ steps.check.outputs.status }}
-      tag: ${{ steps.check.outputs.tag }}
-      approvers: ${{ steps.check.outputs.approvers }}
-      jira_issues: ${{ steps.request.outputs.jira_issues }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: request
-        with:
-          action: request
-          workflow: production-deploy
-          version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          jira_base_url: https://mycompany.atlassian.net
-
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: check
-        with:
-          action: check
-          issue_number: ${{ steps.request.outputs.issue_number }}
-          wait: 'true'
-          timeout: '2h'
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  deploy:
-    needs: approval
-    if: needs.approval.outputs.status == 'approved'
-    runs-on: ubuntu-latest
+- uses: PlatformNerds/enterprise-approval-engine@v1
+  id: approval
+  with:
+    action: check
+    issue_number: ${{ inputs.approval_issue }}
+    version: ${{ inputs.version }}
     environment: production
-    steps:
-      - name: Deploy
-        run: |
-          echo "Deploying ${{ needs.approval.outputs.tag }}"
-          echo "Approved by: ${{ needs.approval.outputs.approvers }}"
-          echo "Jira Issues: ${{ needs.approval.outputs.jira_issues }}"
-
-  notify:
-    needs: [approval, deploy]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Notify Slack
-        run: |
-          if [ "${{ needs.approval.outputs.status }}" == "approved" ]; then
-            echo "Deployment of ${{ needs.approval.outputs.tag }} completed!"
-          else
-            echo "Deployment was ${{ needs.approval.outputs.status }}"
-          fi
+    require_approved: true
+    token: ${{ github.token }}
+    state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 ```
 
-## Handle Issue Close Events
-
-Delete tags when approval issues are manually closed:
-
-```yaml
-name: Handle Issue Close
-
-on:
-  issues:
-    types: [closed]
-
-jobs:
-  handle:
-    if: contains(github.event.issue.labels.*.name, 'approval-required')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: close
-        with:
-          action: close-issue
-          issue_number: ${{ github.event.issue.number }}
-          issue_action: ${{ github.event.action }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Report
-        run: |
-          echo "Status: ${{ steps.close.outputs.status }}"
-          echo "Deleted tag: ${{ steps.close.outputs.tag_deleted }}"
-```
+Then check out `steps.approval.outputs.commit_sha`, so that you deploy the approved commit and not a newer one.

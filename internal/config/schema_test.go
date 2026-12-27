@@ -14,7 +14,7 @@ import (
 
 type schemaNode struct {
 	Ref                  string                `json:"$ref"`
-	Type                 string                `json:"type"`
+	Type                 any                   `json:"type"`
 	Pattern              string                `json:"pattern"`
 	Properties           map[string]schemaNode `json:"properties"`
 	Items                *schemaNode           `json:"items"`
@@ -47,7 +47,7 @@ func TestSchemaMatchesConfig(t *testing.T) {
 		}
 		switch {
 		case typ == reflect.TypeFor[Duration]():
-			assert.Equal(t, "string", n.Type, path)
+			assert.Equal(t, []any{"string", "integer"}, n.Type, path)
 			for _, ok := range []string{"0", "72h", "1h30m", "0.5h"} {
 				assert.Regexp(t, regexp.MustCompile(n.Pattern), ok, path)
 			}

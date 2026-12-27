@@ -124,3 +124,14 @@ func TestLoadExternal(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeoutZeroMeansForever(t *testing.T) {
+	cfg, err := Parse([]byte("version: 1\ndefaults: {timeout: 0}\npolicies: {p: {approvers: [a]}}\nworkflows: {w: {require: [{policy: p}]}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := cfg.Workflows["w"]
+	if got := cfg.TimeoutFor(&w); got != 0 {
+		t.Errorf("timeout = %v, want 0", got)
+	}
+}

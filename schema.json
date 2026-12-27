@@ -21,9 +21,14 @@
       "additionalProperties": false,
       "properties": {
         "timeout": {
-          "type": "string",
-          "description": "How long a request, or each pipeline stage, can be approved. 0 means forever.",
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "How long a request, or each pipeline stage, can be approved, for example 72h. 0 means forever.",
           "pattern": "^(0|([0-9]+(\\.[0-9]+)?(h|m|s))+)$",
+          "minimum": 0,
+          "maximum": 0,
           "default": "72h"
         },
         "allow_self_approval": {
@@ -262,9 +267,14 @@
           "description": "The only environment that can be requested with this workflow"
         },
         "timeout": {
-          "type": "string",
-          "description": "How long a request, or each pipeline stage, can be approved. 0 means forever.",
-          "pattern": "^(0|([0-9]+(\\.[0-9]+)?(h|m|s))+)$"
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "How long a request, or each pipeline stage, can be approved, for example 72h. 0 means forever.",
+          "pattern": "^(0|([0-9]+(\\.[0-9]+)?(h|m|s))+)$",
+          "minimum": 0,
+          "maximum": 0
         },
         "require": {
           "type": "array",

@@ -1,28 +1,6 @@
-# Multi-Stage Deployment Pipelines
+# Pipelines
 
-Track deployments through multiple environments with a single approval issue.
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Pipeline Configuration](#pipeline-configuration)
-- [Workflow Setup](#workflow-setup)
-- [Stage Options](#stage-options)
-- [Approval Modes](#approval-modes)
-- [Auto-Approve](#auto-approve-for-lower-environments)
-- [PR and Commit Tracking](#pr-and-commit-tracking)
-- [Pipeline Visualization](#pipeline-visualization)
-- [Release Strategies](#release-strategies)
-
-## Overview
-
-Progressive deployment pipelines allow you to:
-- Track a single deployment through dev → qa → stage → prod
-- Require different approvers at each stage
-- Visualize progress with color-coded diagrams
-- Automatically advance through stages
-
-## Pipeline Configuration
+A pipeline takes one version through several stages, each with its own approvers, in one issue.
 
 ```yaml
 version: 1
@@ -31,273 +9,139 @@ policies:
   developers:
     approvers: [dev1, dev2, dev3]
     min_approvals: 1
-
   qa-team:
     approvers: [qa1, qa2]
     min_approvals: 1
-
-  tech-leads:
-    approvers: [lead1, lead2]
-    min_approvals: 1
-
-  production-approvers:
+  sre:
     approvers: [sre1, sre2, security-lead]
-    require_all: true
+    min_approvals: 2
 
 workflows:
   deploy:
-    description: "Deploy through all environments"
-    require:
-      - policy: developers  # Initial approval to start pipeline
+    description: Deploy to every environment
     pipeline:
-      track_prs: true       # Include PRs in the issue body
-      track_commits: true   # Include commits in the issue body
+      track_prs: true
+      track_commits: true
       stages:
         - name: dev
-          environment: development
-          policy: developers
-          on_approved: "DEV deployment approved! Proceeding to QA..."
+          auto_approve: true
+          on_approved: "DEV is ready."
         - name: qa
-          environment: qa
           policy: qa-team
-          on_approved: "QA deployment approved! Proceeding to STAGING..."
-        - name: stage
-          environment: staging
-          policy: tech-leads
-          on_approved: "STAGING deployment approved! Ready for PRODUCTION..."
-        - name: prod
-          environment: production
-          policy: production-approvers
-          on_approved: "PRODUCTION deployment complete!"
+          on_approved: "QA approved."
+        - name: production
+          policy: sre
           create_tag: true
           is_final: true
     on_approved:
-      close_issue: true
-      comment: "Deployment Complete! Version `{{version}}` deployed to all environments."
+      comment: "{{version}} is approved for every environment."
 ```
 
-## Workflow Setup
+A pipeline has no `require`. Each stage is approved by its own policy.
 
-```yaml
-# .github/workflows/request-pipeline.yml
-name: Request Pipeline Deployment
+## How stages work
 
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version to deploy'
-        required: true
-        type: string
+- Stages are approved in order. When one is approved, the action posts a comment that starts the next.
+- **An approval counts for one stage only.** Somebody who is in the policies of two stages has to approve twice, and approvals posted before a stage began do not count for it.
+- A denial from anyone in the policy of the current stage, or of a later one, stops the whole pipeline.
+- Each stage has the workflow's `timeout`.
+- `status` becomes `approved` only after the last stage. Until then it is `pending`. When a stage is approved, `next_stage` is set and `stage_name` is the stage that was approved.
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: read  # Required for PR tracking
+## Stage settings
 
-jobs:
-  request:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # Needed for commit/PR comparison
+| Key | Description |
+|-----|-------------|
+| `name` | Required and unique: letters, digits, `-` and `_` |
+| `policy` | Who approves |
+| `approvers` | Instead of a policy, a list of approvers who must all approve |
+| `auto_approve` | Skip approval. Not allowed with `policy` or `approvers`, and at least one stage must need approval. |
+| `create_tag` | [Tag](CONFIGURATION.md#tags) the commit when this stage is approved |
+| `is_final` | Close the issue after this stage. Only for the last one. |
+| `on_approved` | Comment to post. Supports the [same variables](CONFIGURATION.md#workflows) as other comments. |
+| `environment` | Shown in sub-issues |
+| `approval_mode` | Overrides the workflow's mode for this stage |
 
-      - uses: PlatformNerds/enterprise-approval-engine@v1
-        id: approval
-        with:
-          action: request
-          workflow: deploy
-          version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+## Sub-issues
 
-      - name: Output Results
-        run: |
-          echo "## Pipeline Deployment Started" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue:** #${{ steps.approval.outputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **URL:** ${{ steps.approval.outputs.issue_url }}" >> $GITHUB_STEP_SUMMARY
-```
-
-## Stage Options
-
-| Option | Description |
-|--------|-------------|
-| `name` | Stage name (displayed in table) |
-| `environment` | GitHub environment name |
-| `policy` | Approval policy for this stage |
-| `approvers` | Inline approvers (alternative to policy) |
-| `on_approved` | Message to post when stage is approved |
-| `create_tag` | Create a git tag at this stage |
-| `is_final` | Close the issue after this stage |
-| `auto_approve` | Automatically approve without human intervention |
-| `approval_mode` | Override workflow approval mode for this stage |
-
-## Approval Modes
-
-Choose how approvers interact with approval requests. The `approval_mode` setting is configured at the **workflow level**:
+`approval_mode` sets where people approve:
 
 | Mode | Description |
 |------|-------------|
-| `comments` | (Default) Approvers comment `approve` on the issue |
-| `sub_issues` | Creates a sub-issue for each stage - close to approve |
-| `hybrid` | Mix modes per stage by overriding `approval_mode` on individual stages |
-
-### Comments Mode (Default)
-
-Approvers comment on the main issue to advance stages. Set at workflow level:
-
-```yaml
-workflows:
-  deploy:
-    approval_mode: comments  # Default
-    pipeline:
-      stages:
-        - name: dev
-          policy: developers
-        - name: prod
-          policy: production-approvers
-```
-
-### Sub-Issue Mode
-
-Creates dedicated sub-issues for each stage:
+| `comments` | Comments on the request (default) |
+| `sub_issues` | One sub-issue per stage |
+| `hybrid` | Sub-issues, except for stages with `approval_mode: comments` |
 
 ```yaml
 workflows:
   deploy:
     approval_mode: sub_issues
     sub_issue_settings:
-      title_template: "Approve: {{stage}} for {{version}}"
+      title_template: "Approve {{stage}} for {{version}}"
       labels: [approval-stage]
+      auto_close_remaining: true
       protection:
-        only_assignee_can_close: true
+        require_approval_comment: true
         prevent_parent_close: true
     pipeline:
       stages:
-        - name: dev
-          policy: developers
-        - name: prod
-          policy: production-approvers
-```
-
-The parent issue shows a table of approval sub-issues:
-
-```markdown
-### Approval Sub-Issues
-
-| Stage | Sub-Issue | Status | Assignees |
-|-------|-----------|--------|----------|
-| DEV | #124 | Awaiting | @alice, @bob |
-| PROD | #125 | Awaiting | @sre1, @sre2 |
-```
-
-### Hybrid Mode
-
-Mix approval modes per stage:
-
-```yaml
-workflows:
-  deploy:
-    approval_mode: comments  # Default for this workflow
-    pipeline:
-      stages:
-        - name: dev
-          policy: developers
-          # Uses comments (workflow default)
-        - name: prod
-          policy: production-approvers
-          approval_mode: sub_issues  # Override for production
-```
-
-## Auto-Approve for Lower Environments
-
-Use `auto_approve: true` for stages that don't require human intervention:
-
-```yaml
-workflows:
-  deploy:
-    pipeline:
-      stages:
-        - name: dev
-          environment: development
-          auto_approve: true              # Automatically approved
-          on_approved: "DEV auto-deployed"
-        - name: integration
-          environment: integration
-          auto_approve: true              # Automatically approved
-          on_approved: "INTEGRATION auto-deployed"
-        - name: staging
-          environment: staging
-          policy: qa-team                 # Requires manual approval
-          on_approved: "STAGING approved"
+        - name: qa
+          policy: qa-team
         - name: production
-          environment: production
-          policy: production-approvers    # Requires manual approval
+          policy: sre
           create_tag: true
           is_final: true
 ```
 
-**How it works:**
-1. When a pipeline issue is created, all initial `auto_approve: true` stages are automatically completed
-2. When a stage is manually approved, consecutive `auto_approve: true` stages that follow are also completed
-3. Auto-approved stages show with a robot indicator in the pipeline table
-4. The approver is recorded as `[auto]` in the stage history
+Approvers comment `/approve` on the sub-issue. Closing it then completes the stage. If the stage's policy is not met, or an earlier stage is still open, the action reopens the sub-issue and says why. Reopening the sub-issue of an approved stage takes the pipeline back to that stage; a tag that was created stays.
 
-## PR and Commit Tracking
+| Key | Default | Description |
+|-----|---------|-------------|
+| `title_template`, `body_template` | | Support `{{stage}}`, `{{version}}`, `{{workflow}}`, `{{environment}}` and `{{parent_issue}}` |
+| `labels` | | Labels besides `approval-sub-issue` |
+| `auto_close_remaining` | `false` | Close the other sub-issues when a stage is denied |
+| `protection.require_approval_comment` | `true` | Count only comments. With `false`, an approver who closes the sub-issue approves it. **That includes merging a pull request that says "closes #12".** |
+| `protection.prevent_parent_close` | `false` | Reopen the request if it is closed while pending. It can still be denied. |
 
-Include merged PRs and commits in the approval issue:
+This needs two more workflows: [handle-sub-issue.yml](../examples/workflows/handle-sub-issue.yml), and [handle-issue-close.yml](../examples/workflows/handle-issue-close.yml) for `prevent_parent_close`.
 
-```yaml
-pipeline:
-  track_prs: true        # Include merged PRs
-  track_commits: true    # Include commits since last tag
-  compare_from_tag: "v*" # Tag pattern to compare from
-```
+## Release contents
 
-The issue will include:
+`track_prs` and `track_commits` list what is in the release, up to 50 of each. `release_strategy` says how to find it:
 
-```markdown
-### Pull Requests in this Release
-
-| PR | Title | Author |
-|----|-------|--------|
-| [#42](https://...) | Add user authentication | @alice |
-| [#45](https://...) | Fix payment processing bug | @bob |
-
-### Commits
-
-- [`abc1234`](https://...) feat: add OAuth2 support
-- [`def5678`](https://...) fix: handle null payments
-```
-
-**Note:** PR tracking requires `pull-requests: read` permission.
-
-## Pipeline Visualization
-
-The issue includes a Mermaid flowchart showing progress:
-
-The issue will display a Mermaid flowchart with color-coded stages showing deployment progress.
-
-Color meanings:
-- **Green** - Completed stages
-- **Yellow** - Current stage awaiting approval
-- **Gray** - Pending stages
-- **Cyan** - Auto-approve stages
-
-To disable the diagram:
+| Type | Contents |
+|------|----------|
+| `tag` | Everything since the previous version's tag (default) |
+| `branch` | Commits on the release branch that are not on `base_branch`, and pull requests merged into the release branch |
+| `label` | Merged pull requests with the release's label |
+| `milestone` | Pull requests in the release's milestone, merged or not |
 
 ```yaml
-pipeline:
-  show_mermaid_diagram: false
+workflows:
+  deploy:
+    pipeline:
+      track_prs: true
+      show_mermaid_diagram: false
+      release_strategy:
+        type: milestone
+        milestone:
+          pattern: "v{{version}}"
+          close_after_release: true
+        auto_create:
+          enabled: true
+          next_version: minor
+      stages:
+        - name: production
+          policy: sre
+          is_final: true
 ```
 
-## Release Strategies
+| Key | Default |
+|-----|---------|
+| `branch.pattern`, `branch.base_branch`, `branch.delete_after_release` | `release/{{version}}`, `main`, `false` |
+| `label.pattern`, `label.remove_after_release` | `release:{{version}}`, `false` |
+| `milestone.pattern`, `milestone.close_after_release` | `v{{version}}`, `false` |
+| `auto_create.enabled`, `auto_create.next_version`, `auto_create.comment` | `false`, `patch` |
 
-For enterprise environments where PRs merged to main aren't always immediate release candidates, the pipeline supports multiple strategies:
+`auto_create` creates the next branch, label or milestone once the pipeline is approved. It does not open the next request, because an approval covers one commit and the next release does not have one yet.
 
-- **Tag-based** (default) - PRs between two git tags
-- **Branch-based** - PRs merged to a release branch (GitFlow)
-- **Label-based** - PRs with a specific release label (flexible batching)
-- **Milestone-based** - PRs assigned to a GitHub milestone (roadmap alignment)
-
-Configure via `pipeline.release_strategy` in your workflow. See the main README's Configuration section for full options.
+The lists are only information for approvers. **What is approved is the commit shown in the issue**, whatever the strategy, so run the request workflow from the branch or tag you want to release.

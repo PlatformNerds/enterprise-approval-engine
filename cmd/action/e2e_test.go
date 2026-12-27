@@ -765,3 +765,10 @@ func TestReleaseStrategies(t *testing.T) {
 		require.ErrorContains(t, err, "does not exist")
 	})
 }
+
+func TestInitialAutoApprovedStageIsAnnounced(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {pipeline: {stages: [{name: dev, auto_approve: true, on_approved: DEV is ready}, {name: prod, policy: p}]}}}\n")
+	comments := w.gh.Get(w.request()).Comments
+	require.Len(t, comments, 1)
+	assert.Contains(t, comments[0].Body, "DEV is ready")
+}

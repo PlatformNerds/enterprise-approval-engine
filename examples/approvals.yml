@@ -257,8 +257,13 @@ workflows:
 
       track_prs: true
       track_commits: true
+      # The release is what milestone "v1.2.0" contains. Approving production
+      # closes it and creates the milestone for the next patch version.
       release_strategy:
-        type: tag
+        type: milestone
+        milestone:
+          pattern: "v{{version}}"
+          close_after_release: true
         auto_create:
           enabled: true
           next_version: patch

@@ -145,8 +145,10 @@ func (r ReleaseStrategyConfig) FormatMilestoneName(version string) string {
 	return replaceVersion(r.GetMilestonePattern(), version)
 }
 
-// replaceVersion replaces {{version}} placeholder in a pattern.
+// replaceVersion replaces the {{version}} placeholder in a pattern. "v{{version}}"
+// gives v1.2.3 for both 1.2.3 and v1.2.3.
 func replaceVersion(pattern, version string) string {
+	pattern = strings.ReplaceAll(pattern, "v{{version}}", "v"+trimV(version))
 	return strings.ReplaceAll(pattern, "{{version}}", version)
 }
 
@@ -160,6 +162,9 @@ func (r ReleaseStrategyConfig) validate() error {
 	case "", "patch", "minor", "major":
 	default:
 		return fmt.Errorf("has invalid auto_create.next_version %q (must be patch, minor or major)", r.AutoCreate.NextVersion)
+	}
+	if r.AutoCreate.Enabled && r.GetType() == StrategyTag {
+		return fmt.Errorf("has release_strategy.auto_create, which needs type branch, label or milestone: a tag is only created when it is approved")
 	}
 	return nil
 }

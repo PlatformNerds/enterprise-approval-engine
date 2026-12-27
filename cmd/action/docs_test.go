@@ -101,21 +101,20 @@ func TestExampleConfigsLoad(t *testing.T) {
 	}
 }
 
-// A yaml block in the documentation is a whole config if it has `version: 1`,
-// and a whole workflow if it has `jobs:`. Other blocks are fragments of a
-// config, which are completed below.
+// A yaml block in the documentation is part of a workflow if it has `uses:`.
+// The others are configs, or fragments that are completed below.
 func TestDocumentedConfigsLoad(t *testing.T) {
 	fence := regexp.MustCompile("(?ms)^```ya?ml\n(.*?)^```$")
 	configs := 0
 	for _, f := range append(glob(t, "docs/*.md"), "README.md", "ARCHITECTURE.md", "SECURITY.md", "CHANGELOG.md") {
 		for i, m := range fence.FindAllStringSubmatch(read(t, f), -1) {
 			block := m[1]
-			var doc map[string]any
-			if !assert.NoError(t, yaml.Unmarshal([]byte(block), &doc), "%s block %d:\n%s", f, i+1, block) {
+			if strings.Contains(block, "uses: ") {
+				checkWorkflowInputs(t, f, block)
 				continue
 			}
-			if doc["jobs"] != nil || doc["runs-on"] != nil || strings.Contains(block, "uses: ") || doc["with"] != nil {
-				checkWorkflowInputs(t, f, block)
+			var doc map[string]any
+			if !assert.NoError(t, yaml.Unmarshal([]byte(block), &doc), "%s block %d:\n%s", f, i+1, block) {
 				continue
 			}
 			configs++
