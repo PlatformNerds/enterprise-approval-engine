@@ -2,8 +2,6 @@ package config
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -79,10 +77,9 @@ func TestUsesSubIssues_StageOverride(t *testing.T) {
 	assert.True(t, w.UsesSubIssues(), "a stage override must be enough to create sub-issues")
 }
 
-func TestLoadExternal(t *testing.T) {
+func TestLoad_External(t *testing.T) {
 	notFound, forbidden := errors.New("404"), errors.New("403")
-	local := filepath.Join(t.TempDir(), "approvals.yml")
-	require.NoError(t, os.WriteFile(local, []byte(minimal), 0o600))
+	const local = "org/r/.github/approvals.yml"
 
 	for name, tc := range map[string]struct {
 		files    map[string]string
@@ -101,9 +98,13 @@ func TestLoadExternal(t *testing.T) {
 		"404 on unreadable repo":  {fetchErr: notFound, repoErr: errors.New("no access"), fallback: true, wantErr: "no access"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, source, err := LoadExternal(External{
-				Repo: "org/.github", RepoName: "r", LocalPath: local, AllowLocalFallback: tc.fallback,
-				Fetch: func(_, path string) ([]byte, error) {
+			_, source, err := Load(Source{
+				Repo: "org/r", Path: ".github/approvals.yml", External: "org/.github", AllowLocalFallback: tc.fallback,
+				Fetch: func(repo, path string) ([]byte, error) {
+					if repo == "org/r" {
+						assert.Equal(t, ".github/approvals.yml", path)
+						return []byte(minimal), nil
+					}
 					if data, ok := tc.files[path]; ok {
 						return []byte(data), nil
 					}

@@ -216,7 +216,12 @@ type CheckInput struct {
 // Check reports where a request stands. It never changes anything.
 func (h *Handler) Check(ctx context.Context, input CheckInput) (*Result, error) {
 	deadline := h.now().Add(input.Timeout)
-	for {
+	for first := true; ; first = false {
+		if !first { // The policy can change while waiting
+			if _, err := h.loadConfig(); err != nil {
+				return nil, err
+			}
+		}
 		res, err := h.check(ctx, input)
 		if err != nil || !input.Wait || res.Status != statusPending {
 			return res, err

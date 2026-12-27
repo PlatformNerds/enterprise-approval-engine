@@ -3,7 +3,6 @@ package action
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -140,8 +139,8 @@ func renderTemplate(text string, data TemplateData) (string, error) {
 	return buf.String(), nil
 }
 
-// loadTemplateFile loads a template, relative to the .github directory.
-func loadTemplateFile(path string) (string, error) {
+// templateFile reads a template from the default branch, like the config.
+func (h *Handler) templateFile(path string) (string, error) {
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, ".github/") {
 		path = ".github/" + path
@@ -149,9 +148,9 @@ func loadTemplateFile(path string) (string, error) {
 	if !filepath.IsLocal(path) {
 		return "", fmt.Errorf("issue.body_file %q must be inside the repository", path)
 	}
-	content, err := os.ReadFile(path) // #nosec G304 -- checked to be inside the repository
+	content, err := h.source.Fetch(h.source.Repo, path)
 	if err != nil {
-		return "", fmt.Errorf("failed to read issue.body_file: %w", err)
+		return "", fmt.Errorf("failed to read issue.body_file from the default branch: %w", err)
 	}
 	return string(content), nil
 }
@@ -168,7 +167,7 @@ func (h *Handler) renderBody(w *config.Workflow, s *IssueState, result *approval
 		text = w.Issue.Body
 	case w.Issue.BodyFile != "":
 		var err error
-		if text, err = loadTemplateFile(w.Issue.BodyFile); err != nil {
+		if text, err = h.templateFile(w.Issue.BodyFile); err != nil {
 			return "", err
 		}
 	}

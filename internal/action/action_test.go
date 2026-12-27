@@ -23,8 +23,7 @@ func testHandler(t *testing.T, yaml string) (*Handler, *fakegithub.Server) {
 	gh := fakegithub.New()
 	t.Cleanup(gh.Close)
 	t.Chdir(t.TempDir())
-	require.NoError(t, os.MkdirAll(".github", 0o750))
-	require.NoError(t, os.WriteFile(".github/approvals.yml", []byte("version: 1\n"+yaml), 0o600))
+	gh.Files[fakegithub.Repo] = map[string]string{".github/approvals.yml": "version: 1\n" + yaml}
 	for k, v := range map[string]string{
 		"GITHUB_SERVER_URL": gh.URL, "GITHUB_API_URL": gh.URL + "/api/v3", "GITHUB_REPOSITORY": fakegithub.Repo,
 		"INPUT_TOKEN": "x", "GITHUB_ACTOR": "carol", "GITHUB_TRIGGERING_ACTOR": "", "GITHUB_RUN_ID": "77",
@@ -133,7 +132,7 @@ func TestCustomTemplates(t *testing.T) {
 	const tail = "}]}}\n"
 	base := "policies: {p: {approvers: [alice]}}\nworkflows: {w: {issue: {%s}, require: [{policy: p" + tail
 	h, gh := testHandler(t, strings.Replace(base, "%s", "title: '{{version}} to {{environment}}', body_file: t.md, assignees_from_policy: true", 1))
-	require.NoError(t, os.WriteFile(".github/t.md", []byte(`{{.Version | upper}} {{join (split .Branch "/") "-"}} {{.GroupsTable}}{{default "none" .PreviousVersion}}`), 0o600))
+	gh.Files[fakegithub.Repo][".github/t.md"] = `{{.Version | upper}} {{join (split .Branch "/") "-"}} {{.GroupsTable}}{{default "none" .PreviousVersion}}`
 	t.Setenv("GITHUB_REF_NAME", "feat/<!-- issueops-state:")
 	res, err := h.Request(context.Background(), RequestInput{Workflow: "w", Version: "v1", Environment: "prod"})
 	require.NoError(t, err)
@@ -144,9 +143,8 @@ func TestCustomTemplates(t *testing.T) {
 	assert.Contains(t, issue.Body, "| p | alice | 0 |")
 	assert.Equal(t, 1, strings.Count(issue.Body, stateMarkerStart))
 
-	// The template may be missing where votes are handled, for example without
-	// a checkout. The vote must still count.
-	require.NoError(t, os.Remove(".github/t.md"))
+	// The template may be gone by the time of a vote. The vote must still count.
+	delete(gh.Files[fakegithub.Repo], ".github/t.md")
 	id := gh.AddComment(res.IssueNumber, "alice", "approve")
 	out, err := h.ProcessComment(context.Background(), ProcessCommentInput{IssueNumber: res.IssueNumber, CommentID: id})
 	require.NoError(t, err)

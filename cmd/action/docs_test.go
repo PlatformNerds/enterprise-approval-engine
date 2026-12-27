@@ -90,7 +90,7 @@ func TestActionMetadataMatchesCode(t *testing.T) {
 func TestExampleConfigsLoad(t *testing.T) {
 	for _, f := range append(glob(t, "examples/*.yml"), ".github/approvals.yml") {
 		t.Run(f, func(t *testing.T) {
-			cfg, err := config.Load(filepath.Join(root, f))
+			cfg, err := config.Parse([]byte(read(t, f)))
 			require.NoError(t, err)
 			for name, w := range cfg.Workflows {
 				if w.Issue.BodyFile != "" {

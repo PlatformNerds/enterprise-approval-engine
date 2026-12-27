@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,73 +17,77 @@ import (
 // DefaultTimeout is the approval timeout if none is configured.
 const DefaultTimeout = 72 * time.Hour
 
-// Load reads and parses an approvals.yml configuration file.
-func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- the config_path input
-	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
-	cfg, err := Parse(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return cfg, nil
-}
+// Source is where to read the config. Files always come from the default branch
+// of a repository, as it is now. A checkout would do for most runs, but a job
+// that is re-run later gets the checkout of the old commit, with the old policy.
+type Source struct {
+	Repo string // this repository, as "owner/repo"
+	Path string
 
-// External describes a policy file kept in another repository.
-type External struct {
-	Repo     string // "owner/repo" holding the config
-	RepoName string // this repository's name, for {name}_approvals.yml
-
-	// AllowLocalFallback permits LocalPath when the external repository is
-	// readable but has no config file for us.
+	// External is a repository ("owner/repo") with central config, if there is
+	// one. It is used instead of Path.
+	External string
+	// AllowLocalFallback permits Path when the external repository is readable
+	// but has no config file for us.
 	AllowLocalFallback bool
-	LocalPath          string
 
 	Fetch        func(repo, path string) ([]byte, error)
 	IsNotFound   func(error) bool
 	RepoReadable func(repo string) error
 }
 
-// LoadExternal loads config from another repository, trying
-// {RepoName}_approvals.yml and then approvals.yml. It returns the config and
-// where it came from.
-//
-// It fails closed. Anything but a 404 is an error, and so is a 404 from a
-// repository the token cannot see, because GitHub reports missing permission
-// that way. Falling back to local policy in those cases would let a repository
-// replace central policy with its own.
-func LoadExternal(e External) (*Config, string, error) {
-	paths := []string{"approvals.yml"}
-	if e.RepoName != "" {
-		paths = []string{e.RepoName + "_approvals.yml", "approvals.yml"}
+// Load loads the config, and returns where it came from. It fails closed.
+func Load(s Source) (*Config, string, error) {
+	if s.External == "" {
+		return s.loadLocal()
 	}
+	return s.loadExternal()
+}
+
+func (s Source) loadLocal() (*Config, string, error) {
+	source := s.Repo + "/" + s.Path
+	data, err := s.Fetch(s.Repo, s.Path)
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot read the config from the default branch (the token needs contents: read): %w", err)
+	}
+	return parse(data, source)
+}
+
+func parse(data []byte, source string) (*Config, string, error) {
+	cfg, err := Parse(data)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", source, err)
+	}
+	return cfg, source, nil
+}
+
+// loadExternal tries {repository}_approvals.yml and then approvals.yml.
+//
+// Anything but a 404 is an error, and so is a 404 from a repository the token
+// cannot see, because GitHub reports missing permission that way. Falling back
+// to local policy in those cases would let a repository replace central policy
+// with its own.
+func (s Source) loadExternal() (*Config, string, error) {
+	_, name, _ := strings.Cut(s.Repo, "/")
+	paths := []string{name + "_approvals.yml", "approvals.yml"}
 	for _, path := range paths {
-		source := e.Repo + "/" + path
-		data, err := e.Fetch(e.Repo, path)
+		source := s.External + "/" + path
+		data, err := s.Fetch(s.External, path)
 		if err == nil {
-			cfg, err := Parse(data)
-			if err != nil {
-				return nil, "", fmt.Errorf("external config %s: %w", source, err)
-			}
-			return cfg, source, nil
+			return parse(data, source)
 		}
-		if !e.IsNotFound(err) {
+		if !s.IsNotFound(err) {
 			return nil, "", fmt.Errorf("failed to load external config %s: %w", source, err)
 		}
 	}
 
-	if err := e.RepoReadable(e.Repo); err != nil {
+	if err := s.RepoReadable(s.External); err != nil {
 		return nil, "", fmt.Errorf("failed to load external config: %w", err)
 	}
-	if !e.AllowLocalFallback {
-		return nil, "", fmt.Errorf("no config found in %s (looked for %v); set config_local_fallback: true to allow the local file instead", e.Repo, paths)
+	if !s.AllowLocalFallback {
+		return nil, "", fmt.Errorf("no config found in %s (looked for %v); set config_local_fallback: true to allow this repository's own file instead", s.External, paths)
 	}
-	cfg, err := Load(e.LocalPath)
-	if err != nil {
-		return nil, "", err
-	}
-	return cfg, e.LocalPath, nil
+	return s.loadLocal()
 }
 
 // removedKeys explains keys that existed before v1 and are now rejected.

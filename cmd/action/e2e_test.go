@@ -57,13 +57,16 @@ func newWorld(t *testing.T, config string) *world {
 	return w
 }
 
+// writeConfig puts the config on the default branch, which is where the action
+// reads it. There is no checkout, unless a test makes one.
 func (w *world) writeConfig(config string) {
 	w.t.Helper()
 	if os.Getenv("EAE_LEGACY") != "" {
 		config = strings.ReplaceAll(config, "pipeline: {", "require: [{approvers: [nobody]}], pipeline: {")
 	}
-	require.NoError(w.t, os.MkdirAll(".github", 0o750))
-	require.NoError(w.t, os.WriteFile(".github/approvals.yml", []byte("version: 1\n"+config), 0o600))
+	w.gh.Lock()
+	defer w.gh.Unlock()
+	w.gh.Files[fakegithub.Repo] = map[string]string{".github/approvals.yml": "version: 1\n" + config}
 }
 
 type outputs map[string]string
@@ -544,6 +547,37 @@ func TestReview2_EveryoneBehindARunIsARequestor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ignored", w.vote(1, "alice", "approve")["status"])
 	assert.Equal(t, "approved", w.vote(1, "bob", "approve")["status"])
+}
+
+// Re-running an old job checks out the policy of that time.
+func TestReview3_ACheckoutIsNotThePolicy(t *testing.T) {
+	policy := func(who string) string {
+		return "policies: {p: {approvers: [" + who + "], min_approvals: 1}}\nworkflows: {w: {require: [{policy: p}], on_approved: {create_tag: true}}}\n"
+	}
+	w := newWorld(t, policy("alice"))
+	n := w.request("version=v1.0.0")
+	id := w.gh.AddComment(n, "alice", "approve") // its job fails, and is run again later
+	require.NoError(t, os.MkdirAll(".github", 0o750))
+	require.NoError(t, os.WriteFile(".github/approvals.yml", []byte("version: 1\n"+policy("alice")), 0o600))
+	w.writeConfig(policy("dave"))
+
+	out, err := w.handle(n, id, "alice", "approve")
+	require.NoError(t, err)
+	assert.Equal(t, "ignored", out["status"])
+	out, err = w.check(n)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", out["status"])
+
+	delete(w.gh.Files, fakegithub.Repo)
+	for _, op := range []func() (outputs, error){
+		func() (outputs, error) { return w.handle(n, id, "alice", "approve") },
+		func() (outputs, error) { return w.check(n) },
+		func() (outputs, error) { return w.run("request", nil, "workflow=w", "version=v2.0.0") },
+	} {
+		_, err = op()
+		require.ErrorContains(t, err, "default branch")
+	}
+	assert.Zero(t, w.gh.TagCount())
 }
 
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {

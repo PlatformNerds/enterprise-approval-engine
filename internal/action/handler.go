@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 type Handler struct {
 	client *github.Client
 	config *config.Config
+	source config.Source
 	signer *Signer
 	now    func() time.Time
 	teams  map[string][]string // team members already looked up in this run
@@ -29,7 +31,7 @@ type Handler struct {
 
 // HandlerOptions configures how the handler loads configuration.
 type HandlerOptions struct {
-	ConfigPath         string
+	ConfigPath         string // In this repository, on its default branch
 	ConfigRepo         string // Optional: owner/repo for external config
 	AllowLocalFallback bool   // Use ConfigPath if ConfigRepo has no config file
 	SigningKey         string
@@ -50,33 +52,40 @@ func NewHandler(ctx context.Context, opts HandlerOptions) (*Handler, error) {
 		Warn("allow_unsigned_state is on: anyone who can edit issues in this repository can forge an approval")
 	}
 
-	var cfg *config.Config
-	if opts.ConfigRepo == "" {
-		cfg, err = config.Load(opts.ConfigPath)
-	} else {
-		var source string
-		cfg, source, err = config.LoadExternal(config.External{
-			Repo:               opts.ConfigRepo,
-			RepoName:           client.Repo(),
-			AllowLocalFallback: opts.AllowLocalFallback,
-			LocalPath:          opts.ConfigPath,
-			Fetch: func(repo, path string) ([]byte, error) {
-				return client.GetFileContentsFromRepo(ctx, repo, path)
-			},
-			IsNotFound:   github.IsNotFound,
-			RepoReadable: func(repo string) error { return client.CheckRepoReadable(ctx, repo) },
-		})
-		if err == nil {
-			fmt.Printf("Using config from %s\n", source)
-			if source == opts.ConfigPath {
-				Warn("no config in %s; using the local file %s because config_local_fallback is on", opts.ConfigRepo, source)
-			}
-		}
+	path := strings.TrimPrefix(opts.ConfigPath, "./")
+	if !filepath.IsLocal(path) {
+		return nil, fmt.Errorf("config_path %q must be a path in the repository", opts.ConfigPath)
 	}
+	h := &Handler{client: client, signer: signer, now: time.Now, source: config.Source{
+		Repo:               client.Owner() + "/" + client.Repo(),
+		Path:               path,
+		External:           opts.ConfigRepo,
+		AllowLocalFallback: opts.AllowLocalFallback,
+		Fetch: func(repo, path string) ([]byte, error) {
+			return client.GetFileContentsFromRepo(ctx, repo, path)
+		},
+		IsNotFound:   github.IsNotFound,
+		RepoReadable: func(repo string) error { return client.CheckRepoReadable(ctx, repo) },
+	}}
+	source, err := h.loadConfig()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
+		return nil, err
 	}
-	return &Handler{client: client, config: cfg, signer: signer, now: time.Now}, nil
+	fmt.Printf("Using config from %s\n", source)
+	if opts.ConfigRepo != "" && !strings.HasPrefix(source, opts.ConfigRepo+"/") {
+		Warn("no config in %s; using %s because config_local_fallback is on", opts.ConfigRepo, source)
+	}
+	return h, nil
+}
+
+// loadConfig reads the current config, and returns where it came from.
+func (h *Handler) loadConfig() (string, error) {
+	cfg, source, err := config.Load(h.source)
+	if err != nil {
+		return "", fmt.Errorf("failed to load config: %w", err)
+	}
+	h.config = cfg
+	return source, nil
 }
 
 // Result statuses other than the approval statuses.
