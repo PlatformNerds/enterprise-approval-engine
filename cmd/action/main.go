@@ -119,6 +119,7 @@ func request(ctx context.Context, h *action.Handler) (*action.Result, error) {
 		Workflow:        workflow,
 		Version:         action.GetInput("version"),
 		Environment:     action.GetInput("environment"),
+		Ref:             action.GetInput("ref"),
 		TrackPendingRun: track,
 		Evidence:        action.GetInput("evidence"),
 	})

@@ -42,6 +42,9 @@ inputs:
   environment:
     description: 'request: the target environment. check: fail unless the request is for this environment.'
     required: false
+  ref:
+    description: 'request: the branch, tag or full commit SHA to approve. Defaults to the commit of this run, or to the release branch with release_strategy.type: branch.'
+    required: false
   evidence:
     description: 'request: text files to attach to the issue, one name=path per line, for example plan=plan.txt. If one is changed later, the request is cancelled.'
     required: false

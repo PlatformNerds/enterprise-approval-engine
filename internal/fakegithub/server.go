@@ -58,6 +58,7 @@ type Server struct {
 	Reactions map[int64][]string           // comment -> reactions
 	Commits   []map[string]any             // returned by every comparison
 	Compared  []string                     // base...head of comparisons
+	OnMain    []string                     // older commits of the default branch
 	Pulls     map[int]map[string]any
 	Milestone map[string]string // title -> state
 	Artifacts map[int][]*Artifact
@@ -357,7 +358,21 @@ func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
 		return 200, out
 	case "compare":
 		s.Compared = append(s.Compared, strings.Join(rest[1:], "/"))
-		return 200, obj{"commits": s.Commits}
+		status := "diverged"
+		if _, head, _ := strings.Cut(rest[1], "..."); head == HeadSHA {
+			status = "identical"
+		} else if slices.Contains(s.OnMain, head) {
+			status = "behind"
+		}
+		return 200, obj{"commits": s.Commits, "status": status}
+	case "commits":
+		out := []obj{}
+		for name, sha := range s.Branches {
+			if len(rest) == 3 && rest[2] == "branches-where-head" && sha == rest[1] {
+				out = append(out, obj{"name": name})
+			}
+		}
+		return 200, out
 	case "branches":
 		if sha, ok := s.Branches[strings.Join(rest[1:], "/")]; ok {
 			return 200, obj{"name": strings.Join(rest[1:], "/"), "commit": obj{"sha": sha}}

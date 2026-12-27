@@ -19,6 +19,7 @@ type RequestInput struct {
 	Workflow        string
 	Version         string
 	Environment     string
+	Ref             string // Branch, tag or commit to approve; empty means this run's commit
 	TrackPendingRun bool   // Remember this run, to approve its environment later
 	Evidence        string // Files to attach, one name=path per line
 }
@@ -26,6 +27,7 @@ type RequestInput struct {
 var (
 	validVersion     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+/-]{0,127}$`)
 	validSHA         = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	validRef         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+@/-]{0,254}$`)
 	validEnvironment = regexp.MustCompile("^[^\\pC<>|`@\\[\\]]{1,255}$")
 )
 
@@ -37,6 +39,9 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 	}
 	state, err := h.newState(workflow, input)
 	if err != nil {
+		return nil, err
+	}
+	if err := h.resolveCommit(ctx, workflow, state, input.Ref); err != nil {
 		return nil, err
 	}
 	people, err := h.requestors(ctx, input.Workflow, workflow)
@@ -169,6 +174,32 @@ func (h *Handler) newState(w *config.Workflow, input RequestInput) (*IssueState,
 		s.PendingRunID = id
 	}
 	return s, nil
+}
+
+// resolveCommit finds the commit to approve. That is the one this run is for,
+// unless a ref is given. A release branch is what the request is about, so with
+// that strategy it is the default.
+func (h *Handler) resolveCommit(ctx context.Context, w *config.Workflow, s *IssueState, ref string) error {
+	if w.IsPipeline() && w.Pipeline.ReleaseStrategy.GetType() == config.StrategyBranch && s.Version != "" && ref == "" {
+		if branch := w.Pipeline.ReleaseStrategy.FormatBranchName(s.Version); branch != s.Branch {
+			ref = "refs/heads/" + branch
+		}
+	}
+	if ref == "" {
+		return nil
+	}
+	if !validRef.MatchString(ref) || strings.Contains(ref, "..") {
+		return fmt.Errorf("invalid ref %q", ref)
+	}
+	sha, name, err := h.client.ResolveRef(ctx, ref)
+	if err != nil {
+		return fmt.Errorf("cannot tell which commit to approve: %w", err)
+	}
+	if s.PendingRunID > 0 && sha != s.CommitSHA {
+		return fmt.Errorf("track_pending_run approves the deployment of this run, which is for commit %s, not %s; start the run on the ref instead", shortSHA(s.CommitSHA), shortSHA(sha))
+	}
+	s.CommitSHA, s.Branch = sha, name
+	return nil
 }
 
 // checkVersion rejects versions that could not be tagged later, while the

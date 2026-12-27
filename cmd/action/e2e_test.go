@@ -879,6 +879,53 @@ func TestReview8_WaitingSurvivesOutages(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second, "waiting can't fix this")
 }
 
+func TestReview6_ARefSaysWhatToApprove(t *testing.T) {
+	const release, old, tagged, fork = "3333333333333333333333333333333333333333", "4444444444444444444444444444444444444444",
+		"5555555555555555555555555555555555555555", "6666666666666666666666666666666666666666"
+	for ref, want := range map[string]string{
+		"release/v1.0.0": release, "refs/heads/release/v1.0.0": release, "v0.9.0": tagged, "refs/tags/v0.9.0": tagged,
+		release: release, old: old, fakegithub.HeadSHA: fakegithub.HeadSHA, "refs/heads/both": release, "": requestedSHA,
+		"both": "", fork: "", "missing": "", "refs/pull/1/head": "", release[:12]: "", "a b": "", "../x": "",
+	} {
+		t.Run(ref, func(t *testing.T) {
+			w := newWorld(t, simple)
+			w.gh.Branches["release/v1.0.0"], w.gh.Branches["both"] = release, release
+			w.gh.Tags = map[string]string{"v0.9.0": tagged, "both": tagged}
+			w.gh.OnMain = []string{old}
+			out, err := w.run("request", nil, "workflow=w", "version=v1.0.0", "ref="+ref)
+			if want == "" {
+				require.Error(t, err)
+				assert.Empty(t, w.gh.Issues)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, want, out["commit_sha"])
+			w.gh.Branches["release/v1.0.0"] = fakegithub.HeadSHA // moves on after the request
+			w.vote(1, "alice", "approve")
+			assert.Equal(t, want, w.gh.Tag("v1.0.0"))
+		})
+	}
+}
+
+func TestReview6_TheReleaseBranchIsWhatIsApproved(t *testing.T) {
+	const release, later = "3333333333333333333333333333333333333333", "7777777777777777777777777777777777777777"
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {pipeline: {track_commits: true, stages: [{name: prod, policy: p, create_tag: true}], release_strategy: {type: branch, branch: {delete_after_release: true}}}}}\n")
+	w.gh.Branches["release/v1.0.0"] = release
+	n := w.request("version=v1.0.0") // from the default branch
+	assert.Equal(t, []string{"main..." + release}, w.gh.Compared)
+	assert.Contains(t, w.gh.Get(n).Body, "`release/v1.0.0`")
+	w.gh.Branches["release/v1.0.0"] = later
+	w.vote(n, "alice", "approve")
+	assert.Equal(t, release, w.gh.Tag("v1.0.0"))
+	assert.Equal(t, later, w.gh.Branches["release/v1.0.0"], "the branch has commits that were not released")
+}
+
+func TestReview6_ATrackedRunIsForItsOwnCommit(t *testing.T) {
+	w := newWorld(t, "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n")
+	_, err := w.run("request", nil, "workflow=w", "environment=prod", "track_pending_run=true", "ref=main")
+	require.ErrorContains(t, err, "track_pending_run")
+}
+
 func TestReview_RenamingDoesNotAllowSelfApproval(t *testing.T) {
 	w := newWorld(t, simple)
 	n := w.request("version=v1.0.0", "GITHUB_ACTOR=old-alice", "GITHUB_TRIGGERING_ACTOR=old-alice")

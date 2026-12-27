@@ -404,7 +404,7 @@ func (h *Handler) finish(ctx context.Context, r *request, env EnvironmentApprova
 		step{stepEnvironment, approved && env.Enabled && s.PendingRunID > 0, func() (bool, error) { return h.approveEnvironment(ctx, r, env) }},
 	)
 	if approved && w.IsPipeline() {
-		tracker := releaseTracker{client: h.client, strategy: w.Pipeline.ReleaseStrategy, version: s.Version}
+		tracker := releaseTracker{client: h.client, strategy: w.Pipeline.ReleaseStrategy, version: s.Version, commit: s.CommitSHA}
 		steps = append(steps,
 			step{stepCleanup, true, always(func() error { return tracker.cleanup(ctx) })},
 			step{stepNextRelease, true, always(func() error {

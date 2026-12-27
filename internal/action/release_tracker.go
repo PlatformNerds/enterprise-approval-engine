@@ -19,6 +19,7 @@ type releaseTracker struct {
 	client   *github.Client
 	strategy config.ReleaseStrategyConfig
 	version  string
+	commit   string // the commit that is approved
 }
 
 // tagPrefixes returns what may go before the version in the tags of a workflow.
@@ -37,7 +38,7 @@ func (h *Handler) addReleaseContents(ctx context.Context, s *IssueState, w *conf
 	if !p.TrackPRs && !p.TrackCommits {
 		return nil
 	}
-	t := releaseTracker{client: h.client, strategy: p.ReleaseStrategy, version: s.Version}
+	t := releaseTracker{client: h.client, strategy: p.ReleaseStrategy, version: s.Version, commit: s.CommitSHA}
 	var prs []github.PullRequest
 	var commits []github.Commit
 	var err error
@@ -89,18 +90,11 @@ func (h *Handler) addReleaseContents(ctx context.Context, s *IssueState, w *conf
 
 func (t releaseTracker) byBranch(ctx context.Context) ([]github.PullRequest, []github.Commit, error) {
 	branch := t.strategy.FormatBranchName(t.version)
-	exists, err := t.client.BranchExists(ctx, branch)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !exists {
-		return nil, nil, fmt.Errorf("release branch %q does not exist", branch)
-	}
 	prs, err := t.client.GetPRsMergedToBranch(ctx, branch)
 	if err != nil {
 		return nil, nil, err
 	}
-	commits, err := t.client.CompareCommits(ctx, t.strategy.GetBaseBranch(), branch)
+	commits, err := t.client.CompareCommits(ctx, t.strategy.GetBaseBranch(), t.commit)
 	return prs, commits, err
 }
 
@@ -109,7 +103,16 @@ func (t releaseTracker) cleanup(ctx context.Context) error {
 	switch t.strategy.GetType() {
 	case config.StrategyBranch:
 		if t.strategy.Branch.DeleteAfterRelease {
-			return t.client.DeleteBranch(ctx, t.strategy.FormatBranchName(t.version))
+			branch := t.strategy.FormatBranchName(t.version)
+			head, err := t.client.BranchHead(ctx, branch)
+			if err != nil {
+				return err
+			}
+			if head != "" && head != t.commit {
+				Warn("branch %s has commits that were not released, so it was not deleted", branch)
+				return nil
+			}
+			return t.client.DeleteBranch(ctx, branch)
 		}
 	case config.StrategyLabel:
 		if t.strategy.Label.RemoveAfterRelease {
@@ -152,11 +155,11 @@ func (t releaseTracker) createNext(ctx context.Context) (string, error) {
 	case config.StrategyBranch:
 		name := t.strategy.FormatBranchName(next)
 		what = "branch `" + name + "`"
-		exists, err := t.client.BranchExists(ctx, name)
+		head, err := t.client.BranchHead(ctx, name)
 		if err != nil {
 			return "", err
 		}
-		if !exists {
+		if head == "" {
 			if err := t.client.CreateBranch(ctx, name, t.strategy.GetBaseBranch()); err != nil {
 				return "", err
 			}

@@ -127,28 +127,20 @@ func (c *Client) RemoveLabelFromPR(ctx context.Context, prNumber int, label stri
 
 // CreateBranch creates a new branch from another branch.
 func (c *Client) CreateBranch(ctx context.Context, branchName, sourceBranch string) error {
-	ref, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "heads/"+sourceBranch)
+	head, err := c.BranchHead(ctx, sourceBranch)
 	if err != nil {
-		return fmt.Errorf("failed to get source branch %q: %w", sourceBranch, err)
+		return err
+	}
+	if head == "" {
+		return fmt.Errorf("source branch %q does not exist", sourceBranch)
 	}
 	if _, _, err := c.client.Git.CreateRef(ctx, c.owner, c.repo, github.CreateRef{
 		Ref: "refs/heads/" + branchName,
-		SHA: ref.GetObject().GetSHA(),
+		SHA: head,
 	}); err != nil {
 		return fmt.Errorf("failed to create branch %q: %w", branchName, err)
 	}
 	return nil
-}
-
-// BranchExists reports whether a branch exists.
-func (c *Client) BranchExists(ctx context.Context, branchName string) (bool, error) {
-	if _, _, err := c.client.Git.GetRef(ctx, c.owner, c.repo, "heads/"+branchName); err != nil {
-		if IsNotFound(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("failed to get branch %q: %w", branchName, err)
-	}
-	return true, nil
 }
 
 // DeleteBranch deletes a branch. A branch that is already gone is not an error.
