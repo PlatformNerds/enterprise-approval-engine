@@ -66,6 +66,10 @@ type Server struct {
 	// Fail maps "METHOD path-fragment" to the status such requests get.
 	Fail map[string]int
 	Log  []string // "METHOD path"
+	// Private and FreePlan make branch protection unavailable, if both are set.
+	Private, FreePlan bool
+	Protected         bool // The default branch has branch protection
+	RequiresPR        bool // A ruleset wants pull requests for it
 	// PageSize caps the entries per page. GitHub's own limit is 100.
 	PageSize int
 
@@ -331,7 +335,7 @@ func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
 		if _, ok := s.Files[repo]; !ok && repo != Repo {
 			return missing()
 		}
-		return 200, obj{"full_name": repo, "default_branch": "main"}
+		return 200, obj{"full_name": repo, "default_branch": "main", "private": s.Private}
 	}
 	if rest[0] == "contents" {
 		name := strings.Join(rest[1:], "/")
@@ -376,8 +380,16 @@ func (s *Server) route(r *http.Request, path string, in obj) (int, any) {
 		return 200, out
 	case "branches":
 		if sha, ok := s.Branches[strings.Join(rest[1:], "/")]; ok {
-			return 200, obj{"name": strings.Join(rest[1:], "/"), "commit": obj{"sha": sha}}
+			return 200, obj{"name": strings.Join(rest[1:], "/"), "commit": obj{"sha": sha}, "protected": s.Protected}
 		}
+	case "rules":
+		if s.Private && s.FreePlan {
+			return 403, obj{"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}
+		}
+		if s.RequiresPR {
+			return 200, []obj{{"type": "pull_request", "ruleset_id": 1, "parameters": obj{}}}
+		}
+		return 200, []obj{}
 	case "pulls":
 		if len(rest) == 1 {
 			out := []obj{}

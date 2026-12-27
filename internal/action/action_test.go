@@ -262,3 +262,31 @@ func TestExampleTemplateRenders(t *testing.T) {
 	assert.Contains(t, out, "[plan](https://example.com/1)")
 	assert.NotContains(t, out, "<no value>")
 }
+
+func TestWeakSetupsAreNoticed(t *testing.T) {
+	const config = "policies: {p: {approvers: [alice]}}\nworkflows: {w: {require: [{policy: p}]}}\n"
+	for name, tc := range map[string]struct {
+		setup func(*fakegithub.Server)
+		want  string
+	}{
+		"private on a free plan":   {func(s *fakegithub.Server) { s.Private, s.FreePlan = true, true }, "plan has no protected branches"},
+		"public on a free plan":    {func(s *fakegithub.Server) { s.FreePlan, s.Protected = true, true }, ""},
+		"private, unprotected":     {func(s *fakegithub.Server) { s.Private = true }, "main is not protected"},
+		"private, protected":       {func(s *fakegithub.Server) { s.Private, s.Protected = true, true }, ""},
+		"private, with a ruleset":  {func(s *fakegithub.Server) { s.Private, s.RequiresPR = true, true }, ""},
+		"unknown is not a finding": {func(s *fakegithub.Server) { s.Fail["GET /rules"] = 403 }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, gh := testHandler(t, config)
+			tc.setup(gh)
+			got := h.weakness(context.Background())
+			if tc.want == "" {
+				assert.Empty(t, got)
+			} else {
+				assert.Contains(t, got, tc.want)
+			}
+			_, err := h.Request(context.Background(), RequestInput{Workflow: "w"})
+			require.NoError(t, err, "a warning, not a refusal")
+		})
+	}
+}

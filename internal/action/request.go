@@ -65,6 +65,9 @@ func (h *Handler) Request(ctx context.Context, input RequestInput) (*Result, err
 		_, announcements = h.skipAutoStages(state, workflow.Pipeline)
 	}
 
+	if text := h.weakness(ctx); text != "" {
+		Warn("%s", text)
+	}
 	visible, err := h.renderBody(workflow, state, nil)
 	if err != nil {
 		return nil, err
