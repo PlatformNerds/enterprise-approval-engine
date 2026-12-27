@@ -130,21 +130,6 @@ func ValidateWithOptions(version string, allowPrerelease bool) error {
 	return nil
 }
 
-// FormatTag formats a version as a git tag with the specified prefix.
-func FormatTag(version, prefix string) (string, error) {
-	v, err := Parse(version)
-	if err != nil {
-		return "", err
-	}
-
-	// Use provided prefix, or default to "v"
-	if prefix == "" {
-		prefix = "v"
-	}
-
-	return v.StringWithPrefix(prefix), nil
-}
-
 // NextVersion determines the next version based on increment type.
 func NextVersion(current, incrementType string) (string, error) {
 	v, err := Parse(current)
@@ -165,36 +150,4 @@ func NextVersion(current, incrementType string) (string, error) {
 	}
 
 	return next.String(), nil
-}
-
-// IncrementTypeFromLabels determines increment type from issue labels.
-func IncrementTypeFromLabels(labels []string, majorLabels, minorLabels, patchLabels []string) string {
-	labelSet := make(map[string]bool)
-	for _, l := range labels {
-		labelSet[strings.ToLower(l)] = true
-	}
-
-	// Check major first (highest priority)
-	for _, ml := range majorLabels {
-		if labelSet[strings.ToLower(ml)] {
-			return "major"
-		}
-	}
-
-	// Then minor
-	for _, ml := range minorLabels {
-		if labelSet[strings.ToLower(ml)] {
-			return "minor"
-		}
-	}
-
-	// Then patch
-	for _, pl := range patchLabels {
-		if labelSet[strings.ToLower(pl)] {
-			return "patch"
-		}
-	}
-
-	// Default to patch
-	return "patch"
 }

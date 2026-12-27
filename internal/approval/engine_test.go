@@ -50,10 +50,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// No comments - pending
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{}}
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{}}
 	result, err := engine.Evaluate(req)
 	require.NoError(t, err)
 	assert.Equal(t, StatusPending, result.Status)
@@ -79,10 +79,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Only alice approves - still pending
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "lgtm"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -116,10 +116,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// One approval - pending
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -154,10 +154,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Only alice approves - neither group satisfied
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -189,10 +189,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Bob denies
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "bob", Body: "deny"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -215,14 +215,14 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil) // Self-approval disabled
+	engine := NewEngine(NewParser(false), false, nil) // Self-approval disabled
 
 	// Alice is the requestor and tries to approve
 	req := &Request{
-		Config:    cfg,
-		Workflow:  workflow,
-		Requestor: "alice",
-		Comments:  []Comment{{User: "alice", Body: "approve"}},
+		Config:     cfg,
+		Require:    workflow.Require,
+		Requestors: []string{"alice"},
+		Comments:   []Comment{{User: "alice", Body: "approve"}},
 	}
 	result, err := engine.Evaluate(req)
 	require.NoError(t, err)
@@ -249,13 +249,13 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(true, nil) // Self-approval enabled
+	engine := NewEngine(NewParser(false), true, nil) // Self-approval enabled
 
 	req := &Request{
-		Config:    cfg,
-		Workflow:  workflow,
-		Requestor: "alice",
-		Comments:  []Comment{{User: "alice", Body: "approve"}},
+		Config:     cfg,
+		Require:    workflow.Require,
+		Requestors: []string{"alice"},
+		Comments:   []Comment{{User: "alice", Body: "approve"}},
 	}
 	result, err := engine.Evaluate(req)
 	require.NoError(t, err)
@@ -276,10 +276,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Alice and bob (team members) approve
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "bob", Body: "lgtm"},
 	}}
@@ -302,10 +302,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Dave (from security team) and frank approve
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "dave", Body: "approve"},
 		{User: "frank", Body: "yes"},
 	}}
@@ -328,9 +328,9 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "bob", Body: "approve"},
 	}}
@@ -352,10 +352,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Random user comments "approve" - should be ignored
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "random", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -382,10 +382,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// alice (lowercase) approves
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -407,10 +407,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Alice approves twice - should count as 1
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "alice", Body: "lgtm"},
 	}}
@@ -421,7 +421,7 @@ workflows:
 }
 
 func TestParser_ApprovalKeywords(t *testing.T) {
-	parser := NewParser()
+	parser := NewParser(false)
 
 	approvals := []string{
 		"approve",
@@ -439,7 +439,7 @@ func TestParser_ApprovalKeywords(t *testing.T) {
 
 	for _, kw := range approvals {
 		t.Run(kw, func(t *testing.T) {
-			assert.True(t, parser.IsApproval(kw), "should be approval: %q", kw)
+			assert.True(t, parser.Parse(kw).IsApproval, "should be approval: %q", kw)
 		})
 	}
 
@@ -453,13 +453,13 @@ func TestParser_ApprovalKeywords(t *testing.T) {
 
 	for _, kw := range nonApprovals {
 		t.Run(kw, func(t *testing.T) {
-			assert.False(t, parser.IsApproval(kw), "should not be approval: %q", kw)
+			assert.False(t, parser.Parse(kw).IsApproval, "should not be approval: %q", kw)
 		})
 	}
 }
 
 func TestParser_DenialKeywords(t *testing.T) {
-	parser := NewParser()
+	parser := NewParser(false)
 
 	denials := []string{
 		"deny",
@@ -473,13 +473,13 @@ func TestParser_DenialKeywords(t *testing.T) {
 
 	for _, kw := range denials {
 		t.Run(kw, func(t *testing.T) {
-			assert.True(t, parser.IsDenial(kw), "should be denial: %q", kw)
+			assert.True(t, parser.Parse(kw).IsDenial, "should be denial: %q", kw)
 		})
 	}
 }
 
 func TestParser_DenialTakesPrecedence(t *testing.T) {
-	parser := NewParser()
+	parser := NewParser(false)
 	// This shouldn't happen in practice, but denial takes precedence
 	result := parser.Parse("deny")
 	assert.True(t, result.IsDenial)
@@ -506,10 +506,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Only platform approvals - not enough (need security too)
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "bob", Body: "approve"},
 	}}
@@ -543,10 +543,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// 2 platform members approve - satisfied via OR logic
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "bob", Body: "approve"},
 	}}
@@ -572,10 +572,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// CEO approves - satisfied
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "ceo", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -598,10 +598,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Only 1 approval - pending
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "tech-lead", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -635,11 +635,11 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Platform (alice, bob) + Security (dave) but alice is also required as individual
 	// alice counts for platform but also needs to approve as herself
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"}, // Counts for platform AND alice source
 		{User: "bob", Body: "approve"},   // Counts for platform
 		{User: "dave", Body: "approve"},  // Counts for security
@@ -667,10 +667,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Only platform - should not be satisfied (AND is default)
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -701,10 +701,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Only alice approves - satisfied via OR path
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -733,10 +733,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// 2 security (dave, eve) AND 2 platform (alice, bob) - satisfied via AND path
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "dave", Body: "approve"},
 		{User: "eve", Body: "approve"},
 		{User: "alice", Body: "approve"},
@@ -768,11 +768,11 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Only 2 security, not enough platform (AND group incomplete)
 	// And not alice (OR path not satisfied)
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "dave", Body: "approve"},
 		{User: "eve", Body: "approve"},
 		{User: "bob", Body: "approve"}, // Only 1 platform
@@ -807,10 +807,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, newMockTeamResolver())
+	engine := NewEngine(NewParser(false), false, newMockTeamResolver())
 
 	// Just manager approves - satisfied via third OR path
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "manager", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -818,7 +818,7 @@ workflows:
 	assert.Equal(t, StatusApproved, result.Status)
 
 	// alice AND bob - satisfied via second OR path
-	req2 := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req2 := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "bob", Body: "approve"},
 	}}
@@ -828,178 +828,6 @@ workflows:
 }
 
 // Additional tests for comprehensive coverage
-
-func TestEngine_WaitForApproval_ApprovedImmediately(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  team:
-    approvers: [alice]
-workflows:
-  test:
-    require:
-      - policy: team
-`
-	cfg := parseConfig(t, yaml)
-	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
-
-	callCount := 0
-	getComments := func() ([]Comment, error) {
-		callCount++
-		return []Comment{{User: "alice", Body: "approve"}}, nil
-	}
-
-	req := &Request{Config: cfg, Workflow: workflow}
-	result, err := engine.WaitForApproval(req, time.Second, 10*time.Millisecond, getComments)
-	require.NoError(t, err)
-	assert.Equal(t, StatusApproved, result.Status)
-	assert.Equal(t, 1, callCount) // Should only poll once
-}
-
-func TestEngine_WaitForApproval_DeniedImmediately(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  team:
-    approvers: [alice]
-workflows:
-  test:
-    require:
-      - policy: team
-`
-	cfg := parseConfig(t, yaml)
-	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
-
-	getComments := func() ([]Comment, error) {
-		return []Comment{{User: "alice", Body: "deny"}}, nil
-	}
-
-	req := &Request{Config: cfg, Workflow: workflow}
-	result, err := engine.WaitForApproval(req, time.Second, 10*time.Millisecond, getComments)
-	require.NoError(t, err)
-	assert.Equal(t, StatusDenied, result.Status)
-	assert.Equal(t, "alice", result.Denier)
-}
-
-func TestEngine_WaitForApproval_Timeout(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  team:
-    approvers: [alice]
-workflows:
-  test:
-    require:
-      - policy: team
-`
-	cfg := parseConfig(t, yaml)
-	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
-
-	getComments := func() ([]Comment, error) {
-		return []Comment{}, nil // No approvals
-	}
-
-	req := &Request{Config: cfg, Workflow: workflow}
-	result, err := engine.WaitForApproval(req, 50*time.Millisecond, 10*time.Millisecond, getComments)
-	require.NoError(t, err)
-	assert.Equal(t, StatusTimeout, result.Status)
-}
-
-func TestEngine_WaitForApproval_GetCommentsError(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  team:
-    approvers: [alice]
-workflows:
-  test:
-    require:
-      - policy: team
-`
-	cfg := parseConfig(t, yaml)
-	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
-
-	getComments := func() ([]Comment, error) {
-		return nil, assert.AnError
-	}
-
-	req := &Request{Config: cfg, Workflow: workflow}
-	result, err := engine.WaitForApproval(req, time.Second, 10*time.Millisecond, getComments)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-}
-
-func TestEngine_WaitForApproval_ApprovalAfterPolling(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  team:
-    approvers: [alice]
-workflows:
-  test:
-    require:
-      - policy: team
-`
-	cfg := parseConfig(t, yaml)
-	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
-
-	callCount := 0
-	getComments := func() ([]Comment, error) {
-		callCount++
-		if callCount >= 3 {
-			return []Comment{{User: "alice", Body: "approve"}}, nil
-		}
-		return []Comment{}, nil
-	}
-
-	req := &Request{Config: cfg, Workflow: workflow}
-	result, err := engine.WaitForApproval(req, time.Second, 10*time.Millisecond, getComments)
-	require.NoError(t, err)
-	assert.Equal(t, StatusApproved, result.Status)
-	assert.GreaterOrEqual(t, callCount, 3)
-}
-
-func TestParser_FormatApprovalKeywords(t *testing.T) {
-	parser := NewParser()
-	formatted := parser.FormatApprovalKeywords()
-	assert.Contains(t, formatted, `"approve"`)
-	assert.Contains(t, formatted, `"approved"`)
-	assert.Contains(t, formatted, `"lgtm"`)
-	assert.Contains(t, formatted, `"yes"`)
-	assert.Contains(t, formatted, `"/approve"`)
-}
-
-func TestParser_FormatDenialKeywords(t *testing.T) {
-	parser := NewParser()
-	formatted := parser.FormatDenialKeywords()
-	assert.Contains(t, formatted, `"deny"`)
-	assert.Contains(t, formatted, `"denied"`)
-	assert.Contains(t, formatted, `"reject"`)
-	assert.Contains(t, formatted, `"rejected"`)
-	assert.Contains(t, formatted, `"no"`)
-	assert.Contains(t, formatted, `"/deny"`)
-}
-
-func TestParser_CustomKeywords(t *testing.T) {
-	parser := NewParserWithKeywords([]string{"+1", "ship-it"}, []string{"hold", "-1"})
-
-	// Test custom approval keywords
-	assert.True(t, parser.IsApproval("+1"))
-	assert.True(t, parser.IsApproval("ship-it"))
-	// Default still work
-	assert.True(t, parser.IsApproval("approve"))
-
-	// Test custom denial keywords
-	assert.True(t, parser.IsDenial("hold"))
-	assert.True(t, parser.IsDenial("-1"))
-	// Default still work
-	assert.True(t, parser.IsDenial("deny"))
-}
 
 func TestEngine_ExpandApprovers_NilTeamResolver(t *testing.T) {
 	yaml := `
@@ -1015,10 +843,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil) // No team resolver
+	engine := NewEngine(NewParser(false), false, nil) // No team resolver
 
 	// Team reference won't be expanded, alice should still work
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1046,9 +874,9 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, &errorTeamResolver{})
+	engine := NewEngine(NewParser(false), false, &errorTeamResolver{})
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{}}
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{}}
 	_, err := engine.Evaluate(req)
 	assert.Error(t, err)
 }
@@ -1067,10 +895,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Alice (deduplicated) and bob approve - should satisfy min_approvals: 2
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "bob", Body: "approve"},
 	}}
@@ -1094,10 +922,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Random user (not in approvers) tries to deny - should be ignored
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "random", Body: "deny"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1121,10 +949,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Bob (in ops) denies - should work
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "bob", Body: "deny"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1216,8 +1044,7 @@ func TestEngine_FilterUser(t *testing.T) {
 }
 
 func TestEngine_EvaluateExpression_EmptySources(t *testing.T) {
-	engine := NewEngine(false, nil)
-	result := engine.evaluateExpression(nil, nil, "and")
+	result := evaluateExpression(nil, nil, "and")
 	assert.False(t, result)
 }
 
@@ -1235,10 +1062,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Alice approves - single source satisfied
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1261,9 +1088,9 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1288,10 +1115,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Only alice - not satisfied
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1320,14 +1147,14 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil) // Self-approval disabled
+	engine := NewEngine(NewParser(false), false, nil) // Self-approval disabled
 
 	// Alice is requestor and tries to approve
 	req := &Request{
-		Config:    cfg,
-		Workflow:  workflow,
-		Requestor: "alice",
-		Comments:  []Comment{{User: "alice", Body: "approve"}},
+		Config:     cfg,
+		Require:    workflow.Require,
+		Requestors: []string{"alice"},
+		Comments:   []Comment{{User: "alice", Body: "approve"}},
 	}
 	result, err := engine.Evaluate(req)
 	require.NoError(t, err)
@@ -1355,31 +1182,11 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, &errorTeamResolver{})
+	engine := NewEngine(NewParser(false), false, &errorTeamResolver{})
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{}}
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{}}
 	_, err := engine.Evaluate(req)
 	assert.Error(t, err)
-}
-
-func TestParser_Parse_ReturnsKeyword(t *testing.T) {
-	parser := NewParser()
-
-	// Approval keyword
-	result := parser.Parse("approve")
-	assert.True(t, result.IsApproval)
-	assert.Equal(t, "approve", result.Keyword)
-
-	// Denial keyword
-	result = parser.Parse("deny")
-	assert.True(t, result.IsDenial)
-	assert.Equal(t, "deny", result.Keyword)
-
-	// Non-matching
-	result = parser.Parse("hello world")
-	assert.False(t, result.IsApproval)
-	assert.False(t, result.IsDenial)
-	assert.Empty(t, result.Keyword)
 }
 
 func TestEngine_Denial_NonEligibleApproverIgnored(t *testing.T) {
@@ -1395,16 +1202,16 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
 	// Random user denies - should be ignored
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "random", Body: "deny"},
 	}}
 	result, err := engine.Evaluate(req)
 	require.NoError(t, err)
 	assert.Equal(t, StatusPending, result.Status)
-	assert.Empty(t, result.Denials) // No denials recorded
+	assert.Nil(t, result.Denial)
 }
 
 func TestEngine_GroupStatus_ReportsCorrectly(t *testing.T) {
@@ -1421,9 +1228,9 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 	}}
 	result, err := engine.Evaluate(req)
@@ -1453,9 +1260,9 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve", CreatedAt: time.Now()},
 		{User: "bob", Body: "lgtm", CreatedAt: time.Now().Add(time.Minute)},
 	}}
@@ -1463,9 +1270,7 @@ workflows:
 	require.NoError(t, err)
 
 	// Both approvals should be recorded
-	assert.Len(t, result.Approvals, 2)
-	assert.Equal(t, "alice", result.Approvals[0].User)
-	assert.Equal(t, "bob", result.Approvals[1].User)
+	assert.Equal(t, []string{"alice", "bob"}, result.Approvers)
 }
 
 func TestEngine_EmptyComments(t *testing.T) {
@@ -1481,13 +1286,13 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, nil)
+	engine := NewEngine(NewParser(false), false, nil)
 
-	req := &Request{Config: cfg, Workflow: workflow, Comments: nil}
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: nil}
 	result, err := engine.Evaluate(req)
 	require.NoError(t, err)
 	assert.Equal(t, StatusPending, result.Status)
-	assert.Empty(t, result.Approvals)
+	assert.Empty(t, result.Approvers)
 }
 
 func TestEngine_TeamMemberDuplicatedAcrossTeams(t *testing.T) {
@@ -1512,10 +1317,10 @@ workflows:
 `
 	cfg := parseConfig(t, yaml)
 	workflow, _ := cfg.GetWorkflow("test")
-	engine := NewEngine(false, resolver)
+	engine := NewEngine(NewParser(false), false, resolver)
 
 	// alice and charlie approve (bob counts once, so 3 unique users)
-	req := &Request{Config: cfg, Workflow: workflow, Comments: []Comment{
+	req := &Request{Config: cfg, Require: workflow.Require, Comments: []Comment{
 		{User: "alice", Body: "approve"},
 		{User: "charlie", Body: "approve"},
 	}}

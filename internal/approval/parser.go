@@ -5,125 +5,41 @@ import (
 	"strings"
 )
 
-// Default approval keywords
-var defaultApprovalKeywords = []string{
-	"approve",
-	"approved",
-	"lgtm",
-	"yes",
-	"/approve",
-}
-
-// Default denial keywords
-var defaultDenialKeywords = []string{
-	"deny",
-	"denied",
-	"reject",
-	"rejected",
-	"no",
-	"/deny",
-}
+// A vote must be the whole comment, so that "approve once tests pass" or
+// "I can't approve this" is not mistaken for one. The exception is a reason
+// after /deny.
+var (
+	approvePattern      = regexp.MustCompile(`(?i)^(?:/approve|approved?|lgtm|yes)[.!]?$`)
+	denyPattern         = regexp.MustCompile(`(?i)^(?:/deny|deny|denied|reject|rejected|no)[.!]?$`)
+	slashApprovePattern = regexp.MustCompile(`(?i)^/approve[.!]?$`)
+	slashDenyPattern    = regexp.MustCompile(`(?i)^/deny(?:[.!]?$|\s)`)
+)
 
 // Parser handles parsing of approval/denial comments.
 type Parser struct {
-	approvalKeywords []string
-	denialKeywords   []string
-	approvalRegexes  []*regexp.Regexp
-	denialRegexes    []*regexp.Regexp
+	slashOnly bool
 }
 
-// NewParser creates a new comment parser with default keywords.
-func NewParser() *Parser {
-	return NewParserWithKeywords(nil, nil)
-}
-
-// NewParserWithKeywords creates a parser with custom keywords added to defaults.
-func NewParserWithKeywords(additionalApproval, additionalDenial []string) *Parser {
-	approvalKeywords := append([]string{}, defaultApprovalKeywords...)
-	approvalKeywords = append(approvalKeywords, additionalApproval...)
-
-	denialKeywords := append([]string{}, defaultDenialKeywords...)
-	denialKeywords = append(denialKeywords, additionalDenial...)
-
-	p := &Parser{
-		approvalKeywords: approvalKeywords,
-		denialKeywords:   denialKeywords,
-	}
-
-	// Pre-compile regexes for each keyword
-	for _, kw := range approvalKeywords {
-		// Match keyword with optional punctuation at end, case insensitive
-		// Must be the entire comment (or start of comment with just whitespace after)
-		pattern := `(?i)^\s*` + regexp.QuoteMeta(kw) + `[.!]?\s*$`
-		p.approvalRegexes = append(p.approvalRegexes, regexp.MustCompile(pattern))
-	}
-
-	for _, kw := range denialKeywords {
-		pattern := `(?i)^\s*` + regexp.QuoteMeta(kw) + `[.!]?\s*$`
-		p.denialRegexes = append(p.denialRegexes, regexp.MustCompile(pattern))
-	}
-
-	return p
-}
+// NewParser creates a comment parser. With slashOnly, only /approve and /deny count.
+func NewParser(slashOnly bool) *Parser { return &Parser{slashOnly: slashOnly} }
 
 // ParseResult contains the result of parsing a comment.
 type ParseResult struct {
 	IsApproval bool
 	IsDenial   bool
-	Keyword    string
 }
+
+// IsVote reports whether the comment is an approval or a denial.
+func (r ParseResult) IsVote() bool { return r.IsApproval || r.IsDenial }
 
 // Parse parses a comment body to detect approval or denial.
 func (p *Parser) Parse(body string) ParseResult {
 	body = strings.TrimSpace(body)
-
-	// Check denial first (denial takes precedence)
-	for i, re := range p.denialRegexes {
-		if re.MatchString(body) {
-			return ParseResult{
-				IsDenial: true,
-				Keyword:  p.denialKeywords[i],
-			}
-		}
+	if slashDenyPattern.MatchString(body) || (!p.slashOnly && denyPattern.MatchString(body)) {
+		return ParseResult{IsDenial: true}
 	}
-
-	// Check approval
-	for i, re := range p.approvalRegexes {
-		if re.MatchString(body) {
-			return ParseResult{
-				IsApproval: true,
-				Keyword:    p.approvalKeywords[i],
-			}
-		}
+	if slashApprovePattern.MatchString(body) || (!p.slashOnly && approvePattern.MatchString(body)) {
+		return ParseResult{IsApproval: true}
 	}
-
 	return ParseResult{}
-}
-
-// IsApproval returns true if the comment is an approval.
-func (p *Parser) IsApproval(body string) bool {
-	return p.Parse(body).IsApproval
-}
-
-// IsDenial returns true if the comment is a denial.
-func (p *Parser) IsDenial(body string) bool {
-	return p.Parse(body).IsDenial
-}
-
-// FormatApprovalKeywords returns a formatted string of approval keywords.
-func (p *Parser) FormatApprovalKeywords() string {
-	return formatKeywords(p.approvalKeywords)
-}
-
-// FormatDenialKeywords returns a formatted string of denial keywords.
-func (p *Parser) FormatDenialKeywords() string {
-	return formatKeywords(p.denialKeywords)
-}
-
-func formatKeywords(keywords []string) string {
-	quoted := make([]string, len(keywords))
-	for i, kw := range keywords {
-		quoted[i] = `"` + kw + `"`
-	}
-	return strings.Join(quoted, ", ")
 }

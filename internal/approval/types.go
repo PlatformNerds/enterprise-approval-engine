@@ -17,16 +17,10 @@ const (
 	StatusTimeout  Status = "timeout"
 )
 
-// Approval represents a single approval from a user.
-type Approval struct {
+// Vote is one counted approval or denial.
+type Vote struct {
 	User      string
-	Timestamp time.Time
-	Comment   string
-}
-
-// Denial represents a denial from a user.
-type Denial struct {
-	User      string
+	CommentID int64
 	Timestamp time.Time
 	Comment   string
 }
@@ -38,7 +32,7 @@ type GroupStatus struct {
 	RequireAll  bool           // If true, all must approve; otherwise use MinRequired
 	MinRequired int            // Minimum approvals needed (if not RequireAll)
 	Current     int            // Current approval count
-	Approved    []string       // Users who have approved
+	Approved    []string       // Users who have approved, in order
 	Satisfied   bool           // Whether this group's requirement is met
 	Sources     []SourceStatus // Per-source status (for advanced "from" format)
 	Logic       string         // "and" or "or" - how sources are combined
@@ -59,19 +53,24 @@ type SourceStatus struct {
 type ApprovalResult struct {
 	Status         Status
 	Groups         []GroupStatus
-	SatisfiedGroup string     // Name of the group that was satisfied (for OR logic)
-	Approvals      []Approval // All approvals received
-	Denials        []Denial   // All denials received
-	Denier         string     // User who denied (if denied)
+	SatisfiedGroup string   // Name of the first satisfied group (OR logic)
+	Approvers      []string // Eligible users who approved in the satisfied group
+	Denial         *Vote    // The denial that ended the request, if any
+	Denier         string   // User who denied (if denied)
 }
 
 // Request contains the context for evaluating an approval.
 type Request struct {
-	Config      *config.Config
-	Workflow    *config.Workflow
-	IssueNumber int
-	Requestor   string // User who initiated the request
-	Comments    []Comment
+	Config *config.Config
+	// Require lists the approval paths. Any one of them is enough.
+	Require []config.Requirement
+	// DenyAlso lists further requirements whose approvers may deny, such as
+	// those of later pipeline stages.
+	DenyAlso []config.Requirement
+	// Requestors are the users behind the request. They cannot approve it
+	// unless self-approval is allowed.
+	Requestors []string
+	Comments   []Comment
 }
 
 // Comment represents an issue comment for approval parsing.
@@ -79,5 +78,6 @@ type Comment struct {
 	ID        int64
 	User      string
 	Body      string
+	Edited    bool // Changed since it was posted, possibly by somebody else
 	CreatedAt time.Time
 }
