@@ -1,84 +1,74 @@
-# Flow B: Deploy Workflow (IssueOps Only)
+# Flow B, step 3 of 3: deploy what was approved.
 #
-# This workflow is triggered by handle-approval after IssueOps approval.
-# It uses GitHub environments for secrets but NO Required Reviewers.
+# Anyone with write access can start this workflow, so it trusts nothing but the
+# signed approval: the version, environment and commit all come from there.
 #
-# Environment Setup:
-# - Required Reviewers: NONE (empty) - IssueOps is the approval gate
-# - Wait timer: 0
-# - Deployment branches: All or specific branches
-# - Secrets: Your production secrets (PROD_API_KEY, etc.)
-
+# Set up the staging and production environments with no required reviewers, and
+# limit their deployment branches to the default branch. Otherwise a workflow on
+# another branch can use their secrets and skip this check. GitHub only promises
+# that in private repositories from Pro and Team on: see
+# docs/PRIVATE_REPOSITORIES.md for GitHub Free.
 name: "Flow B: Deploy"
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version to deploy'
-        required: true
-        type: string
-      environment:
-        description: 'Target environment'
-        required: true
-        type: choice
-        options:
-          - staging
-          - production
       approval_issue:
-        description: 'Approval issue number (for reference)'
-        required: false
+        description: Number of the approved request
+        required: true
         type: string
 
-permissions:
-  contents: read
-  deployments: write
+permissions: {}
 
 jobs:
-  deploy:
+  verify:
     runs-on: ubuntu-latest
-    # Environment for secrets only - NO Required Reviewers
-    # Secrets become available immediately (no waiting)
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
     environment:
-      name: ${{ inputs.environment }}
-      url: https://example.com/${{ inputs.environment }}
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      version: ${{ steps.approval.outputs.version }}
+      environment: ${{ steps.approval.outputs.environment }}
+      commit_sha: ${{ steps.approval.outputs.commit_sha }}
     steps:
-      - uses: actions/checkout@v4
+      - id: approval
+        uses: PlatformNerds/enterprise-approval-engine@v1
+        with:
+          action: check
+          issue_number: ${{ inputs.approval_issue }}
+          require_approved: true
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
+
+  deploy:
+    needs: verify
+    # Without this check, an approval with no environment would deploy with no
+    # environment, and so without its protection rules.
+    if: needs.verify.outputs.environment != ''
+    runs-on: ubuntu-latest
+    environment: ${{ needs.verify.outputs.environment }}
+    concurrency:
+      group: deploy-${{ needs.verify.outputs.environment }}
+      queue: max
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit_sha }}
+          persist-credentials: false
 
       - name: Deploy
         env:
-          VERSION: ${{ inputs.version }}
-          ENVIRONMENT: ${{ inputs.environment }}
-          # These secrets are available immediately
-          # because there are no Required Reviewers
-          # PROD_API_KEY: ${{ secrets.PROD_API_KEY }}
-          # PROD_DB_URL: ${{ secrets.PROD_DB_URL }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          ENVIRONMENT: ${{ needs.verify.outputs.environment }}
         run: |
-          echo "Deploying version ${VERSION} to ${ENVIRONMENT}"
-          echo "Environment secrets are available!"
-
-          # Your actual deployment commands here
-          # Examples:
-          # - kubectl apply -f k8s/
-          # - terraform apply -auto-approve
-          # - aws ecs update-service ...
-          # - helm upgrade ...
-
-          echo "Deployment complete!"
-
-      - name: Deployment Summary
-        run: |
-          echo "## Deployment Complete" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Version:** ${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          if [ -n "${{ inputs.approval_issue }}" ]; then
-            echo "- **Approval Issue:** #${{ inputs.approval_issue }}" >> $GITHUB_STEP_SUMMARY
-          fi
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Flow B Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "This deployment was approved via IssueOps with:" >> $GITHUB_STEP_SUMMARY
-          echo "- No 30-day timeout limit" >> $GITHUB_STEP_SUMMARY
-          echo "- No Required Reviewers on environment" >> $GITHUB_STEP_SUMMARY
-          echo "- Full audit trail in GitHub Issues" >> $GITHUB_STEP_SUMMARY
+          echo "Deploying ${VERSION} to ${ENVIRONMENT}"
+          # Your deployment commands

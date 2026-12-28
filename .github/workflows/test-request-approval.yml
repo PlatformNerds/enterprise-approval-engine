@@ -1,57 +1,62 @@
-# Request approval using local config
+# Requests approval with this repository's own config, to try the action out.
 name: Request Approval
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version for approval (e.g., v1.0.0)'
+        description: Version to approve, for example v1.2.0
         required: true
         type: string
-      workflow_name:
-        description: 'Environment/Workflow to deploy'
+      ref:
+        description: Branch, tag or full commit SHA to approve (default is the newest commit)
+        required: false
+        type: string
+      workflow:
+        description: Workflow from .github/approvals.yml
         required: true
-        default: 'deploy'
+        default: deploy
         type: choice
         options:
-          - deploy                  # Progressive pipeline with comments
-          - deploy-with-sub-issues  # Progressive pipeline with sub-issues
-          - deploy-dev              # Individual: DEV only
-          - deploy-qa               # Individual: QA only
-          - deploy-stage            # Individual: STAGING only
-          - deploy-prod             # Individual: PRODUCTION only
-          - release                 # Release approval
+          - deploy
+          - deploy-with-sub-issues
+          - deploy-dev
+          - deploy-qa
+          - deploy-stage
+          - deploy-prod
+          - release
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: read  # Required for PR tracking in pipeline workflows
+permissions: {}
 
 jobs:
   request:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: read # the policy and the commit
+      issues: write
+      pull-requests: read # only for track_prs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0  # Required for commit/PR comparison
-
-      # Use the local action with local config
-      - uses: ./
-        id: approval
+          persist-credentials: false
+      - id: request
+        uses: ./
         with:
           action: request
-          workflow: ${{ inputs.workflow_name }}
+          workflow: ${{ inputs.workflow }}
           version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ inputs.ref }}
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
-      - name: Output Results
+      - name: Summarize
         env:
-          ISSUE_NUM: ${{ steps.approval.outputs.issue_number }}
-          ISSUE_URL: ${{ steps.approval.outputs.issue_url }}
-          STATUS: ${{ steps.approval.outputs.status }}
-        run: |
-          echo "## Approval Request Created" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Issue:** #${ISSUE_NUM}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **URL:** ${ISSUE_URL}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Status:** ${STATUS}" >> "$GITHUB_STEP_SUMMARY"
+          URL: ${{ steps.request.outputs.issue_url }}
+        run: echo "Approval requested in ${URL}" >> "$GITHUB_STEP_SUMMARY"

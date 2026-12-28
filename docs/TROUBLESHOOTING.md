@@ -1,355 +1,84 @@
 # Troubleshooting
 
-Common issues and solutions for the Enterprise Approval Engine.
+The `message` output and the job log give the reason for every result. To see more, re-run the job with debug logging.
 
-## Table of Contents
+## Nothing happens after a comment
 
-- [Issue Not Created](#issue-not-created)
-- [Approval Comment Not Recognized](#approval-comment-not-recognized)
-- [Team Membership Not Working](#team-membership-not-working)
-- [Tag Creation Failed](#tag-creation-failed)
-- [Rate Limiting](#rate-limiting)
-- [Configuration Validation Errors](#configuration-validation-errors)
-- [Pipeline Stages Not Advancing](#pipeline-stages-not-advancing)
-- [Debug Logging](#debug-logging)
+**No workflow run, or a skipped one?** Handlers only run from the default branch, and the examples only react to open issues with the `approval-required` label, and to comments that contain a word used for voting.
 
-## Issue Not Created
+**Status `ignored`?** The `message` output says why. The action reacts with 😕 to a vote that does not count:
 
-**Symptom:** Action runs but no issue is created.
+- The vote must be the [whole comment](../README.md#voting). "Approve once tests pass" is not a vote.
+- Edited comments do not count. Post a new one.
+- Whoever made the request, or re-ran its job, cannot approve it.
+- In a pipeline, approvals posted before the stage began do not count.
+- With sub-issues, approve on the stage's sub-issue.
 
-### Check workflow permissions
+**Status `pending`?** The policy needs more approvals. A policy with neither `min_approvals` nor `require_all` needs everyone.
 
-Ensure your workflow has `issues: write` permission:
+## Errors
 
-```yaml
-permissions:
-  contents: write
-  issues: write
-```
+**`this run was started by ..., which hides the person behind it`**
+A bot, an app or a schedule started the request. Start the workflow yourself, or read about [requests from bots](CONFIGURATION.md#requests-from-bots).
 
-### Verify config file path
+**Warning: `anyone with write access can ...`**
+The plan or the settings of the repository let people with write access get around approvals. See [Private repositories](PRIVATE_REPOSITORIES.md).
 
-Default path is `.github/approvals.yml`. If using a custom path:
+**The run fails with "not allowed to deploy to approval-engine due to environment protection rules"**
+That is the protection of the signing key at work. Run the workflow from the default branch. To request approval for another branch, use the [`ref` input](PIPELINES.md#which-commit-is-approved).
 
-```yaml
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  with:
-    config_path: .github/my-approvals.yml
-```
+**The config is not found, although it is there**
+It is read from the default branch, so merge it first. The job needs `contents: read`.
 
-### Validate YAML syntax
+**`could not check whether comments were edited`**
+The action could not read the edit history through GitHub's GraphQL API. It doesn't count votes without it. Re-run the job.
 
-```bash
-# Install yamllint
-pip install yamllint
+**`state_signing_key is required`**
+The secret is missing or empty. If it is in the `approval-engine` environment, the job needs `environment: approval-engine`, and must run on a branch that the environment allows.
 
-# Validate config
-yamllint .github/approvals.yml
-```
+**`the approval state has an invalid signature`**
+The state was edited, copied from another issue or signed with another key, or the repository was renamed or transferred. If the edit was not yours, treat it as an attempt to forge an approval. Close the issue and make a new request.
 
-### Check workflow name exists
+**`the approval state is not signed`**
+The request was made with v0, or with `allow_unsigned_state`. Make a new one.
 
-The workflow name must match exactly:
+**`field ... not found in type`**
+The config has an unknown key. Settings that were removed in v1 are explained in the message, and in the [migration guide](../CHANGELOG.md#migrating-from-v0).
 
-```yaml
-# In approvals.yml
-workflows:
-  production-deploy:  # This name
-    require:
-      - policy: approvers
+**`team ... not found, or the token cannot read it`**
+`GITHUB_TOKEN` cannot read teams. Use a [GitHub App token](TEAM_SUPPORT.md), and check the slug.
 
-# In your workflow
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  with:
-    workflow: production-deploy  # Must match exactly
-```
+**`tag ... already exists`**
+The action never moves a tag. Request another version. Versions from `auto_increment` are replaced by the next free one instead.
 
-## Approval Comment Not Recognized
+**`the decision (approved) is recorded, but follow-up steps failed`**
+For example, the tag could not be created because `contents: write` is missing. Fix the cause and re-run the job. It continues with the steps that failed.
 
-**Symptom:** User comments "approve" but nothing happens.
+**`issue #... changed while it was being processed`**
+Two jobs worked on the same request. Re-run the job, and check that your handlers have the `concurrency` settings of the [examples](EXAMPLES.md).
 
-### Verify issue has the correct label
+**`not deleting tag ...`**
+Somebody moved the tag after it was created. Check it, and delete it by hand.
 
-The default label is `approval-required`. Check your workflow condition:
+**The image cannot be pulled**
+The runner needs access to `ghcr.io`, and must run Linux.
 
-```yaml
-jobs:
-  process:
-    if: contains(github.event.issue.labels.*.name, 'approval-required')
-```
+## The environment is not approved (Flow A)
 
-### Check approver is in policy
+- The request needs `track_pending_run: true` and an `environment`.
+- `environment_approval_token` must belong to a required reviewer of that environment. `GITHUB_TOKEN` never works.
+- With **Prevent self-review** on, that reviewer cannot be the one who started the deployment.
+- In a private repository, required reviewers need GitHub Enterprise.
+- The deploy job must already be waiting. If it is not, the log has a warning. Approve the environment on GitHub, or re-run the handler.
 
-Usernames are **case-sensitive**:
+## A tag does not start a workflow
 
-```yaml
-policies:
-  my-policy:
-    approvers: [Alice]  # Must match GitHub username exactly
-```
+GitHub does not start workflows for tags created with `GITHUB_TOKEN`. Use [Flow B](EXAMPLES.md#flow-b-deploy-once-approved) or a [GitHub App token](TEAM_SUPPORT.md).
 
-### Verify comment contains approval keyword
+## Rate limits
 
-**Approval keywords:** `approve`, `approved`, `lgtm`, `yes`, `/approve`
+The action waits and retries up to 5 times when GitHub limits it. If that is not enough, use a GitHub App token, which has its own limit. `GITHUB_TOKEN` has 1,000 calls an hour for the whole repository, and each job in [blocking mode](EXAMPLES.md#blocking) uses some every minute.
 
-**Denial keywords:** `deny`, `denied`, `reject`, `rejected`, `no`, `/deny`
+## Get help
 
-### Ensure workflow excludes PR comments
-
-The action only processes issue comments, not PR comments. Add this condition to your workflow's job:
-
-```yaml
-jobs:
-  process:
-    if: |
-      github.event.issue.pull_request == null &&
-      contains(github.event.issue.labels.*.name, 'approval-required')
-```
-
-This ensures the job only runs for issue comments (not PR review comments).
-
-### Check self-approval setting
-
-If `allow_self_approval: false` (default), the requestor cannot approve their own request:
-
-```yaml
-defaults:
-  allow_self_approval: false  # Requestor cannot approve
-```
-
-## Team Membership Not Working
-
-**Symptom:** Team members can't approve even though they're in the team.
-
-### Use a GitHub App token
-
-The standard `GITHUB_TOKEN` cannot list team members. Use a GitHub App:
-
-```yaml
-- uses: actions/create-github-app-token@v2
-  id: app-token
-  with:
-    app-id: ${{ vars.APP_ID }}
-    private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  with:
-    token: ${{ steps.app-token.outputs.token }}
-```
-
-### Check GitHub App permissions
-
-The App needs `Organization > Members: Read` permission.
-
-### Verify team slug format
-
-Use `team:slug` format, not the display name:
-
-```yaml
-policies:
-  platform:
-    approvers:
-      - team:platform-engineers  # Use slug, not "Platform Engineers"
-```
-
-### Check organization membership
-
-The user must be a member of the organization, not just the team.
-
-## Tag Creation Failed
-
-**Symptom:** Approval works but tag is not created.
-
-### Check contents permission
-
-```yaml
-permissions:
-  contents: write  # Required for tag creation
-```
-
-### Verify version format
-
-If `semver.validate: true`, the version must be valid semver:
-
-```yaml
-# Valid
-version: "1.2.3"
-version: "v1.2.3"
-version: "1.0.0-beta.1"
-
-# Invalid
-version: "1.2"
-version: "release-1"
-```
-
-### Check tag doesn't already exist
-
-The action won't overwrite existing tags. Delete the tag first or use a new version.
-
-### Verify on_approved settings
-
-```yaml
-on_approved:
-  create_tag: true  # Must be true
-```
-
-## Rate Limiting
-
-**Symptom:** Action fails with 403 or rate limit error.
-
-### Automatic retry
-
-The action automatically retries with exponential backoff:
-- Initial delay: 1 second
-- Max delay: 60 seconds
-- Max retries: 5
-- Random jitter: 0-500ms
-
-### Reduce API calls
-
-Use external config to avoid re-parsing:
-
-```yaml
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  with:
-    config_repo: myorg/.github  # Shared config repo
-```
-
-### Use a PAT with higher limits
-
-GitHub PATs have higher rate limits than `GITHUB_TOKEN`:
-
-```yaml
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  with:
-    token: ${{ secrets.PAT_TOKEN }}
-```
-
-## Configuration Validation Errors
-
-**Symptom:** Action fails with "invalid configuration" error.
-
-### Use JSON Schema validation
-
-Add schema reference to your config:
-
-```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json
-version: 1
-
-policies:
-  # ...
-```
-
-### Common configuration mistakes
-
-**Missing version:**
-```yaml
-# Wrong
-policies:
-  approvers: [alice]
-
-# Correct
-version: 1
-policies:
-  my-policy:
-    approvers: [alice]
-```
-
-**Invalid policy reference:**
-```yaml
-# Wrong - policy name doesn't exist
-workflows:
-  deploy:
-    require:
-      - policy: non-existent
-
-# Correct
-policies:
-  my-policy:
-    approvers: [alice]
-workflows:
-  deploy:
-    require:
-      - policy: my-policy
-```
-
-**Missing required fields:**
-```yaml
-# Wrong - missing approvers
-policies:
-  empty-policy: {}
-
-# Correct
-policies:
-  my-policy:
-    approvers: [alice]
-    min_approvals: 1
-```
-
-## Pipeline Stages Not Advancing
-
-**Symptom:** Approval is recorded but pipeline doesn't advance to next stage.
-
-### Verify stage policy
-
-Each stage needs its own policy:
-
-```yaml
-pipeline:
-  stages:
-    - name: dev
-      policy: dev-team     # Must exist in policies
-    - name: prod
-      policy: prod-team    # Must exist in policies
-```
-
-### Check current stage
-
-The issue body shows which stage is current. Approvals only count for the current stage.
-
-### Verify approver is in stage policy
-
-An approver for stage 1 cannot approve stage 2 (unless they're in both policies).
-
-## Debug Logging
-
-Enable debug logging to see detailed action output:
-
-### Repository-level debug
-
-Add a repository secret:
-- Name: `ACTIONS_STEP_DEBUG`
-- Value: `true`
-
-### Workflow-level debug
-
-```yaml
-env:
-  ACTIONS_STEP_DEBUG: true
-```
-
-### Check action outputs
-
-```yaml
-- uses: PlatformNerds/enterprise-approval-engine@v1
-  id: approval
-
-- name: Debug outputs
-  run: |
-    echo "Status: ${{ steps.approval.outputs.status }}"
-    echo "Issue: ${{ steps.approval.outputs.issue_number }}"
-    echo "Approvers: ${{ steps.approval.outputs.approvers }}"
-    echo "Satisfied group: ${{ steps.approval.outputs.satisfied_group }}"
-```
-
-## Getting Help
-
-If you're still stuck:
-
-1. Check the [GitHub Issues](https://github.com/PlatformNerds/enterprise-approval-engine/issues) for similar problems
-2. Open a new issue with:
-   - Your `approvals.yml` configuration (redact sensitive info)
-   - The workflow file
-   - Error messages from the action logs
-   - Steps to reproduce
+[Open an issue](https://github.com/PlatformNerds/enterprise-approval-engine/issues) with your config, workflow and the error. Report security problems [privately](../SECURITY.md#report-a-vulnerability).

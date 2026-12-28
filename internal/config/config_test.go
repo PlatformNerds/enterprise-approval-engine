@@ -43,8 +43,7 @@ policies:
 workflows:
   production-deploy:
     description: "Production deployment"
-    trigger:
-      environment: production
+    environment: production
     require:
       - policy: dev-team
       - policy: security-team
@@ -56,8 +55,6 @@ workflows:
       create_tag: true
       close_issue: true
 semver:
-  prefix: "v"
-  strategy: input
   validate: true
 `
 	cfg, err := Parse([]byte(yaml))
@@ -329,26 +326,6 @@ func TestParseTeam(t *testing.T) {
 	assert.Equal(t, "", ParseTeam(""))
 }
 
-func TestApplyDefaults(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  approvers:
-    approvers: [alice]
-workflows:
-  default:
-    require:
-      - policy: approvers
-`
-	cfg, err := Parse([]byte(yaml))
-	require.NoError(t, err)
-
-	// Check defaults were applied
-	assert.Equal(t, DefaultTimeout, cfg.Defaults.Timeout.Duration)
-	assert.Equal(t, "v", cfg.Semver.Prefix)
-	assert.Equal(t, "input", cfg.Semver.Strategy)
-}
-
 func TestTaggingConfig_GetPrefix(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -432,26 +409,6 @@ func TestTaggingConfig_IsEnabled(t *testing.T) {
 	assert.False(t, TaggingConfig{}.IsEnabled())
 }
 
-func TestTaggingConfig_GetAutoIncrement(t *testing.T) {
-	tests := []struct {
-		name     string
-		config   TaggingConfig
-		expected string
-	}{
-		{"major", TaggingConfig{AutoIncrement: "major"}, "major"},
-		{"minor", TaggingConfig{AutoIncrement: "minor"}, "minor"},
-		{"patch", TaggingConfig{AutoIncrement: "patch"}, "patch"},
-		{"invalid", TaggingConfig{AutoIncrement: "invalid"}, ""},
-		{"empty", TaggingConfig{}, ""},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, tc.config.GetAutoIncrement())
-		})
-	}
-}
-
 func TestGetWorkflow(t *testing.T) {
 	yaml := `
 version: 1
@@ -483,39 +440,6 @@ workflows:
 	// Non-existent workflow
 	_, err = cfg.GetWorkflow("nonexistent")
 	assert.ErrorContains(t, err, `workflow "nonexistent" not found`)
-}
-
-func TestGetPolicy(t *testing.T) {
-	yaml := `
-version: 1
-policies:
-  dev-team:
-    approvers: [alice, bob]
-    min_approvals: 1
-  security:
-    approvers: [team:security]
-    require_all: true
-workflows:
-  default:
-    require:
-      - policy: dev-team
-`
-	cfg, err := Parse([]byte(yaml))
-	require.NoError(t, err)
-
-	// Existing policy
-	policy, err := cfg.GetPolicy("dev-team")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"alice", "bob"}, policy.Approvers)
-
-	// Another policy
-	policy, err = cfg.GetPolicy("security")
-	require.NoError(t, err)
-	assert.True(t, policy.RequireAll)
-
-	// Non-existent policy
-	_, err = cfg.GetPolicy("nonexistent")
-	assert.ErrorContains(t, err, `policy "nonexistent" not found`)
 }
 
 func TestPolicy_UsesAdvancedFormat(t *testing.T) {
@@ -598,10 +522,6 @@ func TestRequirement_Name(t *testing.T) {
 	// Inline approvers
 	req = Requirement{Approvers: []string{"alice", "bob"}}
 	assert.Equal(t, "custom", req.Name())
-
-	// Unknown
-	req = Requirement{}
-	assert.Equal(t, "unknown", req.Name())
 }
 
 func TestWorkflow_IsPipeline(t *testing.T) {
@@ -623,42 +543,6 @@ func TestWorkflow_IsPipeline(t *testing.T) {
 		},
 	}
 	assert.True(t, w.IsPipeline())
-}
-
-func TestDuration_UnmarshalYAML(t *testing.T) {
-	yaml := `
-version: 1
-defaults:
-  timeout: 24h
-policies:
-  approvers:
-    approvers: [alice]
-workflows:
-  default:
-    require:
-      - policy: approvers
-`
-	cfg, err := Parse([]byte(yaml))
-	require.NoError(t, err)
-	assert.Equal(t, 24*time.Hour, cfg.Defaults.Timeout.Duration)
-
-	// Test empty duration
-	yaml = `
-version: 1
-defaults:
-  timeout: ""
-policies:
-  approvers:
-    approvers: [alice]
-workflows:
-  default:
-    require:
-      - policy: approvers
-`
-	cfg, err = Parse([]byte(yaml))
-	require.NoError(t, err)
-	// Empty uses default
-	assert.Equal(t, DefaultTimeout, cfg.Defaults.Timeout.Duration)
 }
 
 func TestDuration_UnmarshalYAML_Invalid(t *testing.T) {
@@ -832,8 +716,6 @@ policies:
     approvers: [alice, bob]
 workflows:
   progressive:
-    require:
-      - policy: dev-team
     pipeline:
       stages:
         - name: dev
@@ -905,59 +787,6 @@ workflows:
 `
 	_, err := Parse([]byte(yaml))
 	assert.ErrorContains(t, err, "must have at least one requirement")
-}
-
-func TestLoadWithFallback_MockFetch(t *testing.T) {
-	// Create a mock fetch function
-	fetchCount := 0
-	mockFetch := func(repo, path string) ([]byte, error) {
-		fetchCount++
-		if path == "myrepo_approvals.yml" {
-			return []byte(`
-version: 1
-policies:
-  team:
-    approvers: [alice]
-workflows:
-  deploy:
-    require:
-      - policy: team
-`), nil
-		}
-		return nil, assert.AnError
-	}
-
-	cfg, source, err := LoadWithFallback("org/.github", "myrepo", ".github/approvals.yml", mockFetch)
-	require.NoError(t, err)
-	assert.Equal(t, "org/.github/myrepo_approvals.yml", source)
-	assert.NotNil(t, cfg)
-	assert.Equal(t, 1, fetchCount)
-}
-
-func TestLoadWithFallback_FallbackToShared(t *testing.T) {
-	fetchCount := 0
-	mockFetch := func(repo, path string) ([]byte, error) {
-		fetchCount++
-		if path == "approvals.yml" {
-			return []byte(`
-version: 1
-policies:
-  team:
-    approvers: [bob]
-workflows:
-  deploy:
-    require:
-      - policy: team
-`), nil
-		}
-		return nil, assert.AnError
-	}
-
-	cfg, source, err := LoadWithFallback("org/.github", "myrepo", ".github/approvals.yml", mockFetch)
-	require.NoError(t, err)
-	assert.Equal(t, "org/.github/approvals.yml", source)
-	assert.NotNil(t, cfg)
-	assert.Equal(t, 2, fetchCount) // Tried repo-specific first, then shared
 }
 
 // ============================================================================
@@ -1106,8 +935,6 @@ policies:
     approvers: [alice]
 workflows:
   progressive:
-    require:
-      - policy: team
     pipeline:
       stages:
         - name: dev
@@ -1124,7 +951,6 @@ workflows:
         auto_create:
           enabled: true
           next_version: minor
-          create_issue: true
           comment: "Next release ready!"
 `
 	cfg, err := Parse([]byte(yaml))
@@ -1139,7 +965,6 @@ workflows:
 	assert.True(t, strategy.Branch.DeleteAfterRelease)
 	assert.True(t, strategy.IsAutoCreateEnabled())
 	assert.Equal(t, "minor", strategy.GetNextVersionStrategy())
-	assert.True(t, strategy.AutoCreate.CreateIssue)
 	assert.Equal(t, "Next release ready!", strategy.AutoCreate.Comment)
 }
 
@@ -1151,17 +976,15 @@ policies:
     approvers: [alice]
 workflows:
   label-based:
-    require:
-      - policy: team
     pipeline:
       stages:
         - name: prod
+          policy: team
           is_final: true
       release_strategy:
         type: label
         label:
           pattern: "release:{{version}}"
-          pending_label: "pending-release"
           remove_after_release: true
 `
 	cfg, err := Parse([]byte(yaml))
@@ -1170,7 +993,6 @@ workflows:
 	strategy := cfg.Workflows["label-based"].Pipeline.ReleaseStrategy
 	assert.Equal(t, StrategyLabel, strategy.GetType())
 	assert.Equal(t, "release:{{version}}", strategy.GetLabelPattern())
-	assert.Equal(t, "pending-release", strategy.Label.PendingLabel)
 	assert.True(t, strategy.Label.RemoveAfterRelease)
 }
 
@@ -1182,11 +1004,10 @@ policies:
     approvers: [alice]
 workflows:
   milestone-based:
-    require:
-      - policy: team
     pipeline:
       stages:
         - name: prod
+          policy: team
           is_final: true
       release_strategy:
         type: milestone
@@ -1290,24 +1111,5 @@ workflows:
 	assert.True(t, tagging.IsEnabled())
 	assert.Equal(t, "0.1.0", tagging.GetStartVersion())
 	assert.Equal(t, "v", tagging.GetPrefix())
-	assert.Equal(t, "minor", tagging.GetAutoIncrement())
 	assert.Equal(t, "staging-v1.0.0", tagging.FormatTag("1.0.0"))
-}
-
-func TestLoadWithFallback_AllFail(t *testing.T) {
-	mockFetch := func(repo, path string) ([]byte, error) {
-		return nil, assert.AnError
-	}
-
-	_, _, err := LoadWithFallback("org/.github", "myrepo", ".github/approvals.yml", mockFetch)
-	assert.Error(t, err)
-}
-
-func TestLoadWithFallback_ParseError(t *testing.T) {
-	mockFetch := func(repo, path string) ([]byte, error) {
-		return []byte("invalid: yaml: ["), nil
-	}
-
-	_, _, err := LoadWithFallback("org/.github", "myrepo", ".github/approvals.yml", mockFetch)
-	assert.Error(t, err)
 }

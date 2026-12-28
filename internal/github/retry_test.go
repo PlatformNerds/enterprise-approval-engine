@@ -2,9 +2,11 @@ package github
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -186,7 +188,7 @@ func TestRetryTransport_ContextCancellation(t *testing.T) {
 	defer cancel()
 
 	req, _ := http.NewRequestWithContext(ctx, "GET", server.URL, nil)
-	_, err := client.Do(req)
+	_, err := client.Do(req) //nolint:bodyclose // the request must fail
 
 	if err == nil {
 		t.Error("Expected context cancellation error")
@@ -345,80 +347,48 @@ func TestIsRateLimited(t *testing.T) {
 	}
 }
 
-func TestWrapWithRetry_Success(t *testing.T) {
-	ctx := context.Background()
-	config := RetryConfig{
-		MaxRetries:        3,
-		InitialBackoff:    10 * time.Millisecond,
-		MaxBackoff:        100 * time.Millisecond,
-		BackoffMultiplier: 2.0,
-	}
+// A retried POST must carry its body again, and a POST must not be repeated
+// after a network error because the first one may have succeeded.
+func TestRetryTransport_PostBody(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		if len(bodies) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
 
-	var attempts int
-	operation := func() (string, error) {
-		attempts++
-		return "success", nil
-	}
-
-	result, err := WrapWithRetry(ctx, config, operation)
+	cfg := RetryConfig{MaxRetries: 2, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BackoffMultiplier: 1}
+	client := &http.Client{Transport: newRetryTransport(http.DefaultTransport, cfg)}
+	resp, err := client.Post(srv.URL, "text/plain", strings.NewReader("hello"))
 	if err != nil {
-		t.Fatalf("Expected success, got error: %v", err)
+		t.Fatal(err)
 	}
-	if result != "success" {
-		t.Errorf("Expected 'success', got %q", result)
-	}
-	if attempts != 1 {
-		t.Errorf("Expected 1 attempt, got %d", attempts)
+	_ = resp.Body.Close()
+	if len(bodies) != 2 || bodies[0] != "hello" || bodies[1] != "hello" {
+		t.Fatalf("bodies = %q, want the same body twice", bodies)
 	}
 }
 
-func TestWrapWithRetry_NonRateLimitError(t *testing.T) {
-	ctx := context.Background()
-	config := RetryConfig{
-		MaxRetries:        3,
-		InitialBackoff:    10 * time.Millisecond,
-		MaxBackoff:        100 * time.Millisecond,
-		BackoffMultiplier: 2.0,
-	}
+type failingTransport struct{ calls int }
 
-	var attempts int
-	expectedErr := fmt.Errorf("some other error")
-	operation := func() (string, error) {
-		attempts++
-		return "", expectedErr
-	}
-
-	_, err := WrapWithRetry(ctx, config, operation)
-	if err != expectedErr {
-		t.Errorf("Expected original error, got: %v", err)
-	}
-	// Should NOT retry for non-rate-limit errors
-	if attempts != 1 {
-		t.Errorf("Expected 1 attempt, got %d", attempts)
-	}
+func (f *failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	f.calls++
+	return nil, errors.New("connection reset")
 }
 
-func TestWrapWithRetry_ContextCancelled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // Cancel immediately
-
-	config := RetryConfig{
-		MaxRetries:        3,
-		InitialBackoff:    10 * time.Millisecond,
-		MaxBackoff:        100 * time.Millisecond,
-		BackoffMultiplier: 2.0,
-	}
-
-	operation := func() (string, error) {
-		return "success", nil
-	}
-
-	result, err := WrapWithRetry(ctx, config, operation)
-	// Should still succeed since operation completes before context check
-	if err != nil {
-		t.Fatalf("Expected success, got error: %v", err)
-	}
-	if result != "success" {
-		t.Errorf("Expected 'success', got %q", result)
+func TestRetryTransport_NetworkErrorOnlyRetriesIdempotent(t *testing.T) {
+	cfg := RetryConfig{MaxRetries: 2, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BackoffMultiplier: 1}
+	for method, want := range map[string]int{http.MethodPost: 1, http.MethodGet: 3} {
+		f := &failingTransport{}
+		req, _ := http.NewRequest(method, "http://example.invalid", nil)
+		if _, err := newRetryTransport(f, cfg).RoundTrip(req); err == nil { //nolint:bodyclose // the request must fail
+			t.Fatalf("%s: expected an error", method)
+		}
+		if f.calls != want {
+			t.Errorf("%s: %d attempts, want %d", method, f.calls, want)
+		}
 	}
 }

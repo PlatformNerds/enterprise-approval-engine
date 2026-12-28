@@ -2,14 +2,11 @@ package github
 
 import (
 	"context"
-	"fmt"
 	"math"
-	"math/rand"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"time"
-
-	"github.com/google/go-github/v57/github"
 )
 
 // RetryConfig configures retry behavior for API calls.
@@ -57,13 +54,21 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var err error
 
 	for attempt := 0; attempt <= t.config.MaxRetries; attempt++ {
-		// Clone the request for retry (body may have been consumed)
 		reqCopy := req.Clone(req.Context())
+		if attempt > 0 && req.Body != nil {
+			// The previous attempt consumed the body; Clone does not rewind it.
+			body, bodyErr := req.GetBody()
+			if bodyErr != nil {
+				return nil, bodyErr
+			}
+			reqCopy.Body = body
+		}
 
 		resp, err = t.base.RoundTrip(reqCopy)
 		if err != nil {
-			// Network error - retry with backoff
-			if attempt < t.config.MaxRetries {
+			// After a network error the server may already have acted on the
+			// request, so repeating a POST could create a second issue or tag.
+			if attempt < t.config.MaxRetries && req.Method != http.MethodPost && (req.Body == nil || req.GetBody != nil) {
 				backoff := t.calculateBackoff(attempt, 0)
 				if waitErr := t.wait(req.Context(), backoff); waitErr != nil {
 					return nil, waitErr
@@ -79,7 +84,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 
 		// Don't retry if we've exhausted attempts
-		if attempt >= t.config.MaxRetries {
+		if attempt >= t.config.MaxRetries || (req.Body != nil && req.GetBody == nil) {
 			return resp, nil
 		}
 
@@ -88,7 +93,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		backoff := t.calculateBackoff(attempt, retryAfter)
 
 		// Close the response body before retrying
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		// Wait before retrying
 		if waitErr := t.wait(req.Context(), backoff); waitErr != nil {
@@ -165,7 +170,7 @@ func (t *retryTransport) calculateBackoff(attempt int, serverSuggested time.Dura
 	backoff := float64(t.config.InitialBackoff) * math.Pow(t.config.BackoffMultiplier, float64(attempt))
 
 	// Add jitter (±25%)
-	jitter := backoff * 0.25 * (rand.Float64()*2 - 1)
+	jitter := backoff * 0.25 * (rand.Float64()*2 - 1) // #nosec G404 -- only spreads out retries
 	backoff += jitter
 
 	// Cap at max backoff
@@ -187,80 +192,4 @@ func (t *retryTransport) wait(ctx context.Context, duration time.Duration) error
 	case <-timer.C:
 		return nil
 	}
-}
-
-// IsRateLimitError checks if an error is a GitHub rate limit error.
-func IsRateLimitError(err error) bool {
-	if err == nil {
-		return false
-	}
-	_, ok := err.(*github.RateLimitError)
-	if ok {
-		return true
-	}
-	// Also check for AbuseRateLimitError (secondary rate limit)
-	_, ok = err.(*github.AbuseRateLimitError)
-	return ok
-}
-
-// GetRateLimitReset returns the time when the rate limit resets.
-func GetRateLimitReset(err error) time.Time {
-	if rlErr, ok := err.(*github.RateLimitError); ok {
-		return rlErr.Rate.Reset.Time
-	}
-	if abuseErr, ok := err.(*github.AbuseRateLimitError); ok {
-		if abuseErr.RetryAfter != nil {
-			return time.Now().Add(*abuseErr.RetryAfter)
-		}
-	}
-	return time.Time{}
-}
-
-// WrapWithRetry wraps an operation with retry logic for rate limits.
-// This is useful for operations that don't go through the HTTP transport.
-func WrapWithRetry[T any](ctx context.Context, config RetryConfig, operation func() (T, error)) (T, error) {
-	var result T
-	var err error
-
-	for attempt := 0; attempt <= config.MaxRetries; attempt++ {
-		result, err = operation()
-		if err == nil {
-			return result, nil
-		}
-
-		// Check if it's a rate limit error
-		if !IsRateLimitError(err) {
-			return result, err
-		}
-
-		// Don't retry if we've exhausted attempts
-		if attempt >= config.MaxRetries {
-			return result, fmt.Errorf("rate limit exceeded after %d retries: %w", config.MaxRetries, err)
-		}
-
-		// Calculate backoff
-		var backoff time.Duration
-		resetTime := GetRateLimitReset(err)
-		if !resetTime.IsZero() {
-			backoff = time.Until(resetTime) + time.Second
-		} else {
-			backoff = time.Duration(float64(config.InitialBackoff) * math.Pow(config.BackoffMultiplier, float64(attempt)))
-		}
-
-		// Cap at max backoff
-		if backoff > config.MaxBackoff {
-			backoff = config.MaxBackoff
-		}
-
-		// Wait before retrying
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return result, ctx.Err()
-		case <-timer.C:
-		}
-	}
-
-	return result, err
 }

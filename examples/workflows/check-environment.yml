@@ -1,0 +1,34 @@
+# Checks that the approval-engine environment keeps other branches out. Push this
+# file on a branch named check-environment, never to the default branch:
+#
+#   git switch -c check-environment
+#   git add .github/workflows/check-environment.yml
+#   git commit -m "Check the approval-engine environment"
+#   git push origin check-environment
+#
+# Good: the run fails before any step, and says that the branch is not allowed to
+# deploy to approval-engine.
+# Bad: the step below runs. Then every branch can read the environment's secrets.
+#
+# Delete the branch afterwards, and repeat this whenever your plan, or whether
+# the repository is private, changes.
+name: Check Environment
+
+on:
+  push:
+    branches: [check-environment]
+
+permissions: {}
+
+jobs:
+  must-be-refused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: approval-engine
+      deployment: false
+    steps:
+      - name: Report that the environment let this branch in
+        run: |
+          echo "::error::NOT PROTECTED: approval-engine accepts any branch, so everyone with write access can read its secrets."
+          exit 1

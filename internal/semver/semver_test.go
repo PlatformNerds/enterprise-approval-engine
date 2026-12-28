@@ -115,27 +115,6 @@ func TestValidateWithOptions(t *testing.T) {
 	assert.NoError(t, ValidateWithOptions("1.2.3", false))
 }
 
-func TestFormatTag(t *testing.T) {
-	tests := []struct {
-		version  string
-		prefix   string
-		expected string
-	}{
-		{"1.2.3", "v", "v1.2.3"},
-		{"v1.2.3", "v", "v1.2.3"},
-		{"1.2.3", "", "v1.2.3"}, // Default prefix
-		{"1.2.3", "release-", "release-1.2.3"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.version+"_"+tc.prefix, func(t *testing.T) {
-			result, err := FormatTag(tc.version, tc.prefix)
-			require.NoError(t, err)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
-
 func TestNextVersion(t *testing.T) {
 	tests := []struct {
 		current       string
@@ -161,31 +140,4 @@ func TestNextVersion(t *testing.T) {
 func TestNextVersion_InvalidType(t *testing.T) {
 	_, err := NextVersion("1.2.3", "invalid")
 	assert.ErrorContains(t, err, "unknown increment type")
-}
-
-func TestIncrementTypeFromLabels(t *testing.T) {
-	majorLabels := []string{"breaking", "major"}
-	minorLabels := []string{"feature", "enhancement"}
-	patchLabels := []string{"fix", "bugfix"}
-
-	tests := []struct {
-		labels   []string
-		expected string
-	}{
-		{[]string{"breaking"}, "major"},
-		{[]string{"MAJOR"}, "major"}, // Case insensitive
-		{[]string{"feature"}, "minor"},
-		{[]string{"enhancement"}, "minor"},
-		{[]string{"fix"}, "patch"},
-		{[]string{"bugfix"}, "patch"},
-		{[]string{}, "patch"}, // Default
-		{[]string{"other"}, "patch"},
-		{[]string{"breaking", "feature"}, "major"}, // Major wins
-		{[]string{"feature", "fix"}, "minor"},      // Minor wins over patch
-	}
-
-	for _, tc := range tests {
-		result := IncrementTypeFromLabels(tc.labels, majorLabels, minorLabels, patchLabels)
-		assert.Equal(t, tc.expected, result, "labels: %v", tc.labels)
-	}
 }

@@ -1,0 +1,82 @@
+# Handles everything that happens on approval issues: votes in comments,
+# sub-issues that are closed or reopened, and requests that are closed.
+name: Handle Approvals
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [closed, reopened]
+
+permissions: {}
+
+jobs:
+  process:
+    # Skipped jobs cost nothing, so sort out what is not a vote here. This lets
+    # every valid vote through; the action itself decides if it is one.
+    if: >-
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request == null &&
+        github.event.issue.state == 'open' &&
+        contains(github.event.issue.labels.*.name, 'approval-required') &&
+        (
+          contains(github.event.comment.body, 'approve') ||
+          contains(github.event.comment.body, 'lgtm') ||
+          contains(github.event.comment.body, 'yes') ||
+          contains(github.event.comment.body, 'deny') ||
+          contains(github.event.comment.body, 'denied') ||
+          contains(github.event.comment.body, 'reject') ||
+          contains(github.event.comment.body, 'no')
+        )
+      ) || (
+        github.event_name == 'issues' &&
+        contains(github.event.issue.labels.*.name, 'approval-sub-issue')
+      ) || (
+        github.event_name == 'issues' &&
+        github.event.action == 'closed' &&
+        contains(github.event.issue.labels.*.name, 'approval-required')
+      )
+    # One at a time, as a request and its sub-issues share one state. "queue: max"
+    # keeps up to 100 waiting runs; by default GitHub keeps only the newest.
+    concurrency:
+      group: approval-engine
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: write # read the policy, create and delete tags
+      issues: write
+      pull-requests: write # only for release_strategy.type: label
+    steps:
+      - id: process
+        uses: PlatformNerds/enterprise-approval-engine@v1
+        with:
+          action: >-
+            ${{
+              github.event_name == 'issue_comment' && 'process-comment' ||
+              contains(github.event.issue.labels.*.name, 'approval-sub-issue') && 'process-sub-issue-close' ||
+              'close-issue'
+            }}
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
+
+      - name: Summarize
+        env:
+          STATUS: ${{ steps.process.outputs.status }}
+          MESSAGE: ${{ steps.process.outputs.message }}
+          APPROVERS: ${{ steps.process.outputs.approvers }}
+          TAG: ${{ steps.process.outputs.tag }}
+        run: |
+          {
+            echo "### Approval: ${STATUS}"
+            echo "- ${MESSAGE}"
+            echo "- Approvers: ${APPROVERS:-none}"
+            echo "- Tag: ${TAG:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 name: 'Enterprise Approval Engine'
-description: 'Enterprise approval workflows with per-group thresholds (X of N), OR logic, and semver tagging'
-author: 'jamengual'
+description: 'Gate deployments with GitHub issues: approver groups, multi-stage pipelines, and tags on the approved commit'
+author: 'PlatformNerds'
 
 branding:
   icon: 'check-circle'
@@ -8,194 +8,118 @@ branding:
 
 inputs:
   action:
-    description: 'Action to perform: request, check, process-comment, close-issue, process-sub-issue-close'
+    description: 'What to do: request, check, process-comment, process-sub-issue-close or close-issue'
     required: true
-
-  workflow:
-    description: 'Name of the workflow from approvals.yml to use'
+  token:
+    description: 'GitHub token. Use a GitHub App token if policies name teams: GITHUB_TOKEN cannot read their members.'
+    required: true
+  state_signing_key:
+    description: 'Secret of at least 32 characters that signs the approval state in issues. Required, unless allow_unsigned_state is true. Generate one with: openssl rand -hex 32'
     required: false
-
-  version:
-    description: 'Semver version for tag creation (e.g., 1.2.3 or v1.2.3)'
-    required: false
-
-  issue_number:
-    description: 'Issue number for check action'
-    required: false
-
-  wait:
-    description: 'Wait for approval (polling) in check action'
+  allow_unsigned_state:
+    description: 'Discouraged. Work without a signing key; anyone who can edit issues can then forge an approval.'
     required: false
     default: 'false'
 
-  timeout:
-    description: 'Timeout for waiting (e.g., 24h, 1h30m)'
-    required: false
-    default: '72h'
-
-  token:
-    description: 'GitHub token for API operations'
-    required: true
-
-  app_id:
-    description: 'GitHub App ID for team membership checks'
-    required: false
-
-  app_private_key:
-    description: 'GitHub App private key for team membership checks'
-    required: false
-
   config_path:
-    description: 'Path to approvals.yml config file'
+    description: 'Path to the config file'
     required: false
     default: '.github/approvals.yml'
-
   config_repo:
-    description: 'External repository for shared config (e.g., org/.github). Config file will be {repo-name}_approvals.yml'
+    description: 'Repository with a shared config, for example org/.github. It reads {repository}_approvals.yml, then approvals.yml, from the default branch.'
     required: false
-
-  issue_action:
-    description: 'Issue event action (closed, reopened) for close-issue action'
+  config_local_fallback:
+    description: 'Use config_path if config_repo has no config file. Without this, that is an error.'
     required: false
+    default: 'false'
 
-  # Sub-issue processing
-  closed_by:
-    description: 'Username who closed the sub-issue'
+  workflow:
+    description: 'request: the workflow from the config (required). check: fail unless the request is for this workflow.'
     required: false
-
-  event_action:
-    description: 'Event action (closed, reopened) for process-sub-issue-close'
+  version:
+    description: 'request: the version to approve, for example v1.2.3. check: fail unless the request is for this version.'
     required: false
-
-  # Jira Integration
-  jira_base_url:
-    description: 'Jira Cloud base URL (e.g., https://yourcompany.atlassian.net)'
+  environment:
+    description: 'request: the target environment. check: fail unless the request is for this environment.'
     required: false
-
-  jira_user_email:
-    description: 'Jira user email for API authentication'
+  ref:
+    description: 'request: the branch, tag or full commit SHA to approve. Defaults to the commit of this run, or to the release branch with release_strategy.type: branch.'
     required: false
-
-  jira_api_token:
-    description: 'Jira API token for authentication'
+  evidence:
+    description: 'request: text files to attach to the issue, one name=path per line, for example plan=plan.txt. If one is changed later, the request is cancelled.'
     required: false
-
-  jira_update_fix_version:
-    description: 'Update Jira issues with Fix Version on approval'
-    required: false
-    default: 'true'
-
-  # Deployment Tracking
-  create_deployment:
-    description: 'Create GitHub deployment for tracking in deployment dashboard'
-    required: false
-    default: 'true'
-
-  deployment_environment:
-    description: 'Target environment for deployment tracking (e.g., production, staging)'
-    required: false
-    default: 'production'
-
-  deployment_environment_url:
-    description: 'URL to the deployed environment'
-    required: false
-
-  # Environment Deployment Approval (Flow A)
   track_pending_run:
-    description: 'Store the current workflow run ID in issue metadata for later environment approval'
+    description: 'request: remember this workflow run, so that approval can also approve its environment (needs environment)'
+    required: false
+    default: 'false'
+
+  issue_number:
+    description: 'check: the request issue (required). process-sub-issue-close and close-issue: defaults to the issue in the event.'
+    required: false
+  wait:
+    description: 'check: wait until the request is approved, denied or expired'
+    required: false
+    default: 'false'
+  timeout:
+    description: 'check: how long to wait, for example 4h or 30m'
+    required: false
+    default: '72h'
+  require_approved:
+    description: 'check: fail the step unless the request is approved'
     required: false
     default: 'false'
 
   approve_environment_deployment:
-    description: 'Also approve pending GitHub environment deployment when IssueOps approves'
+    description: 'process-comment, process-sub-issue-close and close-issue: also approve the environment that a tracked run is waiting for, or reject it if the request is denied, expires or is closed'
     required: false
     default: 'false'
-
   environment_approval_token:
-    description: 'PAT for approving environment deployment (must be from a Required Reviewer). If not provided, uses the main token, but note that GITHUB_TOKEN cannot approve Required Reviewer environments.'
-    required: false
-
-  # Release Notes
-  include_jira_issues:
-    description: 'Include Jira issues in approval request body'
-    required: false
-    default: 'true'
-
-  previous_tag:
-    description: 'Previous tag to compare commits against (auto-detected if not specified)'
+    description: 'Token of a required reviewer of that environment. Defaults to token, but GITHUB_TOKEN cannot approve environments.'
     required: false
 
 outputs:
   status:
-    description: 'Approval status: pending, approved, denied, timeout'
-
+    description: 'pending, approved, denied, timeout, cancelled, reopened, or ignored (the event changed nothing)'
+  message:
+    description: 'The reason for the status, in one sentence'
   issue_number:
-    description: 'Issue number for the approval request'
-
+    description: 'Number of the request issue'
   issue_url:
-    description: 'URL to the approval issue'
-
+    description: 'URL of the request issue'
+  workflow:
+    description: 'Workflow of the request'
+  version:
+    description: 'Version of the request. With auto_increment it is known once approved.'
+  environment:
+    description: 'Environment of the request'
+  commit_sha:
+    description: 'The commit that was submitted for approval'
   approvers:
-    description: 'Comma-separated list of users who approved'
-
+    description: 'Comma-separated users whose approvals met the policy (of the last approved stage, in a pipeline)'
+  satisfied_group:
+    description: 'Policy that was met'
   denier:
     description: 'User who denied the request'
-
   tag:
-    description: 'Created tag name (if applicable)'
-
-  satisfied_group:
-    description: 'Name of the approval group that was satisfied'
-
+    description: 'Tag created for the request'
   tag_deleted:
-    description: 'Tag that was deleted (for close-issue action)'
-
-  # Sub-issue outputs
-  parent_issue_number:
-    description: 'Parent issue number for sub-issue processing'
-
+    description: 'close-issue: tag that was deleted'
   stage_name:
-    description: 'Pipeline stage name that was approved/denied'
-
+    description: 'Pipeline stage this result is about'
   next_stage:
-    description: 'Next pipeline stage awaiting approval'
-
+    description: 'Pipeline stage that now needs approval'
   pipeline_complete:
-    description: 'Whether the pipeline is complete'
-
-  message:
-    description: 'Status message from sub-issue processing'
-
-  # Jira outputs
-  jira_issues:
-    description: 'Comma-separated list of Jira issue keys in this release'
-
-  jira_issues_json:
-    description: 'JSON array of Jira issue details (key, summary, type, status)'
-
-  # Deployment outputs
-  deployment_id:
-    description: 'GitHub deployment ID for status updates'
-
-  deployment_url:
-    description: 'URL to the deployment in GitHub'
-
-  # Release notes
-  release_notes:
-    description: 'Auto-generated release notes from commits and Jira issues'
-
-  commits_count:
-    description: 'Number of commits in this release'
-
-  # Environment deployment approval outputs
-  environment_deployment_approved:
-    description: 'Whether environment deployment was approved (true/false)'
-
+    description: 'true once every stage is approved'
+  evidence:
+    description: 'JSON object with the SHA-256 of each evidence file, for example {"plan":"9f86…"}'
   pending_run_id:
-    description: 'Workflow run ID stored for environment deployment approval'
+    description: 'Workflow run remembered with track_pending_run'
+  environment_deployment_approved:
+    description: 'true if the waiting environment was approved'
 
 runs:
   using: 'docker'
-  image: 'Dockerfile'
+  # The release workflow refuses a tag that does not match this version.
+  image: 'docker://ghcr.io/platformnerds/enterprise-approval-engine:v1.0.0'
   args:
     - ${{ inputs.action }}

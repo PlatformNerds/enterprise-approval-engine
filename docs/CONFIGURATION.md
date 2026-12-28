@@ -1,429 +1,305 @@
-# Configuration Reference
+# Configuration
 
-Complete reference for `.github/approvals.yml` configuration.
+The config lives in `.github/approvals.yml`. **The action always reads it from the default branch**, through the API, and never from the checkout. So changes only take effect once they are merged, also for requests that are already open, and the job needs `contents: read`. Unknown keys, undefined policies and settings that contradict each other are errors, so a typo cannot quietly weaken a policy.
 
-## Table of Contents
+For completion and checks in your editor, put this on the first line:
 
-- [Top-Level Structure](#top-level-structure)
+```text
+# yaml-language-server: $schema=https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json
+```
+
 - [Defaults](#defaults)
 - [Policies](#policies)
-  - [Simple Format](#simple-format)
-  - [Advanced Format](#advanced-format)
-  - [Inline Logic](#inline-logic)
 - [Workflows](#workflows)
-  - [Issue Configuration](#issue-configuration)
-  - [On Approved Actions](#on-approved-actions)
-  - [On Denied Actions](#on-denied-actions)
-  - [On Closed Actions](#on-closed-actions)
-- [Tagging Configuration](#tagging-configuration)
-- [Custom Issue Templates](#custom-issue-templates)
-- [Semver Configuration](#semver-configuration)
-- [Schema Validation](#schema-validation)
+- [Requests from bots](#requests-from-bots)
+- [Evidence](#evidence)
+- [Tags](#tags)
+- [Issue templates](#issue-templates)
+- [Versions](#versions)
+- [Shared config](#shared-config)
 
-## Top-Level Structure
-
-```yaml
-version: 1                    # Required: config version (always 1)
-defaults: { ... }             # Optional: global defaults
-policies: { ... }             # Required: reusable approval policies
-workflows: { ... }            # Required: approval workflows
-semver: { ... }               # Optional: version handling settings
-```
+The settings of `pipeline`, `approval_mode` and `sub_issue_settings` are in [Pipelines](PIPELINES.md).
 
 ## Defaults
 
-Global defaults that apply to all workflows:
-
 ```yaml
 defaults:
-  timeout: 72h                    # Default approval timeout
-  allow_self_approval: false      # Whether requestors can approve their own requests
-  issue_labels:                   # Labels added to all approval issues
-    - approval-required
+  timeout: 72h
+  allow_self_approval: false
+  issue_labels: [deployment]
 ```
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `timeout` | duration | `72h` | Timeout for blocking `check` action with `wait: true` |
-| `allow_self_approval` | bool | `false` | Whether the requestor can approve their own request |
-| `issue_labels` | string[] | `[]` | Labels added to all approval issues |
+| Key | Default | Description |
+|-----|---------|-------------|
+| `timeout` | `72h` | How long a request can be approved. In a pipeline, each stage has this long. `0` means forever. |
+| `allow_self_approval` | `false` | Let people approve their own requests. It also covers whoever re-ran the request job. |
+| `issue_labels` | | Labels besides `approval-required`, which every request has |
 
 ## Policies
 
-Policies define reusable groups of approvers.
-
-### Simple Format
+A policy is a reusable group of approvers. At least one is required. User names are not case-sensitive.
 
 ```yaml
 policies:
-  # Threshold-based: X of N must approve
+  # Any 2 of 3
   dev-team:
     approvers: [alice, bob, charlie]
     min_approvals: 2
 
-  # All must approve (AND logic)
-  security:
+  # Everybody: all members of the team, and security-lead
+  security-review:
     approvers: [team:security, security-lead]
     require_all: true
-
-  # Mixed teams and individuals
-  production:
-    approvers:
-      - team:sre
-      - tech-lead
-      - product-owner
-    min_approvals: 2
 ```
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `approvers` | string[] | - | List of usernames or `team:slug` references |
-| `min_approvals` | int | 0 | Number of approvals required (0 = use `require_all`) |
-| `require_all` | bool | `false` | If true, ALL approvers must approve |
+| Key | Default | Description |
+|-----|---------|-------------|
+| `approvers` | | Users, and teams as `team:slug` or `team:org/slug` ([setup](TEAM_SUPPORT.md)) |
+| `min_approvals` | all | How many approvals are needed |
+| `require_all` | `false` | Everyone must approve |
 
-### Advanced Format
+**If you set neither `min_approvals` nor `require_all`, everyone must approve.**
 
-For complex requirements like "2 from platform AND 1 from security":
+### Several sources
+
+With `from`, each team or user has its own threshold:
 
 ```yaml
 policies:
-  # Complex AND gate
   production-gate:
     from:
       - team: platform-engineers
-        min_approvals: 2        # 2 of the platform team
+        min_approvals: 2
       - team: security
-        min_approvals: 1        # 1 of the security team
-      - user: alice             # alice must also approve
-    logic: and                  # ALL sources must be satisfied
+        min_approvals: 1
+      - user: alice
+    logic: and
 
-  # Flexible OR gate
-  flexible-review:
-    from:
-      - team: security
-        require_all: true       # All security team
-      - team: platform
-        min_approvals: 2        # OR 2 platform members
-    logic: or                   # ANY source is enough
-
-  # Executive approval: any one exec
-  exec-approval:
-    from:
-      - user: ceo
-      - user: cto
-      - user: vp-engineering
-    logic: or
-
-  # User list with threshold
   leads:
     from:
       - users: [tech-lead, product-lead, design-lead]
         min_approvals: 2
 ```
 
-**Source types:**
-- `team: slug` - GitHub team (requires App token)
-- `user: username` - Single user (implicit require_all)
-- `users: [a, b, c]` - List of users
+| Key | Default | Description |
+|-----|---------|-------------|
+| `team`, `user` or `users` | | Exactly one per source |
+| `min_approvals` | `1` | Approvals needed from this source |
+| `require_all` | `false` | Everyone in this source must approve |
+| `logic` | | How this source combines with the next: `and` or `or` |
 
-**Policy-level logic:**
-- `logic: and` - ALL sources must be satisfied (default)
-- `logic: or` - ANY source being satisfied is enough
-
-### Inline Logic
-
-For complex expressions, use `logic:` on each source:
+The policy's own `logic` combines all sources: `and` (default) or `or`. To mix them, set `logic` on the sources instead. `and` binds more tightly than `or`:
 
 ```yaml
 policies:
-  # (2 security AND 2 platform) OR alice
+  # (2 from security and 2 from platform) or alice
   complex-gate:
     from:
       - team: security
         min_approvals: 2
-        logic: and              # AND with next source
-      - team: platform
+        logic: and
+      - team: platform-engineers
         min_approvals: 2
-        logic: or               # OR with next source
-      - user: alice            # alice alone can satisfy
-
-  # (security AND platform) OR (alice AND bob) OR manager
-  multi-path:
-    from:
-      - team: security
-        min_approvals: 1
-        logic: and
-      - team: platform
-        min_approvals: 1
-        logic: or               # End first AND group
+        logic: or
       - user: alice
-        logic: and
-      - user: bob
-        logic: or               # End second AND group
-      - user: manager          # Third path
 ```
-
-**Operator precedence:** AND binds tighter than OR. The expression `A and B or C and D` evaluates as `(A AND B) OR (C AND D)`.
 
 ## Workflows
 
-Workflows define approval requirements and actions:
+```yaml
+workflows:
+  production-deploy:
+    description: Production deployment
+    environment: production
+    timeout: 24h
+    require:
+      - policy: dev-team
+      - policy: security-review
+      - approvers: [cto]
+    issue:
+      title: "Deploy {{version}} to {{environment}}"
+      labels: [production]
+      assignees_from_policy: true
+    comment_settings:
+      require_slash_prefix: true
+    on_approved:
+      create_tag: true
+      close_issue: true
+      comment: "{{version}} approved by {{approvers}}."
+    on_denied:
+      close_issue: true
+      comment: "Denied by @{{denier}}."
+    on_closed:
+      delete_tag: true
+      comment: "Cancelled."
+```
+
+| Key | Description |
+|-----|-------------|
+| `require` | Ways to approve. **Any one of them is enough.** Every workflow needs either this or `pipeline`. |
+| `pipeline` | Stages that are approved in order. See [Pipelines](PIPELINES.md). |
+| `environment` | The only environment that can be requested with this workflow. Set it: it stops an approval under a lenient workflow from being used for production. |
+| `timeout` | Overrides `defaults.timeout` |
+| `description` | Shown in the issue |
+| `allow_bot_requestor` | Accept [requests from bots](#requests-from-bots). Default `false`. |
+| `required_evidence` | Names of [evidence](#evidence) that every request must attach |
+
+Each entry in `require` has either a `policy` or a list of `approvers`. `min_approvals` and `require_all` override the policy, unless it uses `from`.
+
+**`issue`**
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `title` | `Approval Required: <workflow> <version>` | Supports `{{version}}`, `{{environment}}` and `{{workflow}}` |
+| `body`, `body_file` | | [Template](#issue-templates). Not for pipelines. |
+| `labels` | | Extra labels |
+| `assignees_from_policy` | `false` | Assign the users named in the policies. Teams are left out. |
+
+**`comment_settings`**
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `require_slash_prefix` | `false` | Count only `/approve` and `/deny` |
+| `react_to_comments` | `true` | React to votes with 👍, 👎 or, if they do not count, 😕 |
+| `show_quick_actions` | `true` | Show the commands in pipeline issues |
+
+**`on_approved`, `on_denied` and `on_closed`**
+
+| Key | In | Description |
+|-----|----|-------------|
+| `create_tag` | `on_approved` | [Tag](#tags) the approved commit |
+| `tagging` | `on_approved` | How the tag is named |
+| `close_issue` | `on_approved`, `on_denied` | Close the issue |
+| `comment` | all | Supports `{{version}}`, `{{environment}}`, `{{workflow}}`, `{{approvers}}`, `{{satisfied_group}}`, `{{denier}}` and `{{tag}}` |
+| `delete_tag` | `on_closed` | Delete the tag of a pipeline that is closed before every stage is approved. Tags of approved requests are never deleted. |
+
+## Requests from bots
+
+People can't approve what they requested. That only works if the action knows who made the request. So it refuses runs that hide the person:
+
+- runs started by a bot or an app, for example with `gh workflow run` and `GITHUB_TOKEN`, through `repository_dispatch`, or re-run by a bot
+- runs on a `schedule`
+- runs after such a run, or after a chain of them (`workflow_run`)
+
+If an automated release has to make requests, set `allow_bot_requestor: true` on that workflow. **Everyone who can start the automation can then approve the result**, so ask for at least two approvals. People who are known are still left out: whoever re-ran the job, for example.
+
+The check is off with `allow_self_approval: true`. It can't recognize an ordinary user account that is used for automation.
+
+## Evidence
+
+A request can show approvers what they are deciding about, such as a plan or a test report. The action attaches each file to the issue as an [issue artifact](https://docs.github.com/en/rest/issues/artifacts).
+
+```yaml
+- uses: PlatformNerds/enterprise-approval-engine@v1
+  with:
+    action: request
+    workflow: production-deploy
+    version: ${{ inputs.version }}
+    evidence: |
+      plan=plan.txt
+      test report=reports/tests.html
+    token: ${{ github.token }}
+    state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
+```
+
+To refuse requests without it:
 
 ```yaml
 workflows:
-  my-workflow:
-    description: "Optional description"
-
-    # Trigger conditions (for filtering)
-    trigger:
-      environment: production
-
-    # Approval requirements (OR logic between items)
+  production-deploy:
+    required_evidence: [plan]
     require:
       - policy: dev-team
-      - policy: security
-      # Or inline approvers:
-      - approvers: [alice, bob]
-        require_all: true
-
-    # Issue configuration
-    issue:
-      title: "Approval: {{version}}"
-      labels: [production, deploy]
-      assignees_from_policy: true
-
-    # Actions on approval/denial/close
-    on_approved: { ... }
-    on_denied: { ... }
-    on_closed: { ... }
 ```
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `description` | string | - | Human-readable description |
-| `trigger` | map | - | Trigger conditions (for filtering) |
-| `require` | requirement[] | - | **Required:** Approval requirements (OR logic) |
-| `issue` | object | - | Issue creation settings |
-| `on_approved` | object | - | Actions when approved |
-| `on_denied` | object | - | Actions when denied |
-| `on_closed` | object | - | Actions when issue is manually closed |
-| `pipeline` | object | - | Progressive deployment pipeline config |
+- **If evidence is edited or deleted before the request is approved, the request is cancelled**, even if the edit was undone. The action checks this at every vote, and at every stage of a pipeline. It does not check again after the request is approved.
+- Files must be text, inside the workspace, and at most 1 MiB. GitHub does not document its own limit, which may be lower.
+- `.md` files are shown as Markdown and `.html` files as HTML pages. Everything else is shown as plain text, so nothing in it can be hidden.
+- Links are not supported, because what is behind a link can change without notice. For large files, such as an SBOM, attach a text file with the link and the digest.
+- Whoever can read the issue can read the evidence. Plans can contain secrets, so check them first, above all in a public repository.
+- To check that you deploy what was approved, compare the file with the `evidence` output of `check`: `{"plan":"<SHA-256>"}`.
+- GitHub Enterprise Server needs a version with issue artifacts. On others, requests with evidence fail.
 
-### `require[]` Options
+## Tags
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `policy` | string | - | Reference to a defined policy |
-| `approvers` | string[] | - | Inline approvers (alternative to policy) |
-| `min_approvals` | int | - | Override policy's min_approvals |
-| `require_all` | bool | - | Override policy's require_all |
-
-### Issue Configuration
+Tags are annotated and always point to the commit the request was made for. The action never moves a tag: if it exists, the request fails.
 
 ```yaml
-issue:
-  title: "Approval: {{version}}"
-  body: |
-    ## My Custom Approval Issue
-    Version: {{.Version}}
-  body_file: "templates/my-template.md"
-  labels: [production, deploy]
-  assignees_from_policy: true
+workflows:
+  dev-deploy:
+    require:
+      - policy: dev-team
+    on_approved:
+      tagging:
+        start_version: "0.1.0"
+        auto_increment: patch
+        env_prefix: "dev-"
 ```
 
-Use either `body` for inline templates or `body_file` to load from a file (not both).
+| Key | Default | Description |
+|-----|---------|-------------|
+| `enabled` | `false` | Create a tag. Same as `create_tag`. |
+| `start_version` | | First version, which also enables tagging. `v1.0.0` gives tags with a `v`, `1.0.0` without. |
+| `prefix` | from `start_version`, else `v` | Put before the version, for example `release-` or `v`. Leave it out of `start_version`, which must be a semantic version, with or without a `v`. |
+| `auto_increment` | | If a request has no version, use the latest tag and increase its `major`, `minor` or `patch` part |
+| `env_prefix` | | Put before the version. The example creates `dev-0.1.0`, `dev-0.1.1` and so on. |
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `title` | string | `"Approval Required: {workflow}"` | Issue title |
-| `body` | string | - | Custom issue body template |
-| `body_file` | string | - | Path to template file |
-| `labels` | string[] | `[]` | Additional labels for this workflow |
-| `assignees_from_policy` | bool | `false` | Auto-assign users from policies (max 10) |
+A workflow that creates tags needs a semantic version, unless it sets `start_version` or `auto_increment`.
 
-### On Approved Actions
+With `auto_increment`, the version in the issue is a plan. If somebody else creates that tag before the request is approved, the action takes the next free version, tags the approved commit with it and says so in the issue. A version that was given in the request never changes.
 
-```yaml
-on_approved:
-  create_tag: true
-  tag_prefix: "v"  # Creates v1.2.3
-  close_issue: true
-  comment: "Approved! Tag {{version}} created."
-  tagging:          # Advanced tagging options
-    enabled: true
-    start_version: "0.1.0"
-    auto_increment: patch
-    env_prefix: "dev-"
-```
+## Issue templates
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `create_tag` | bool | `false` | Create a git tag |
-| `close_issue` | bool | `false` | Close the issue after approval |
-| `comment` | string | - | Comment to post |
-| `tagging` | object | - | Advanced tagging configuration |
-
-### On Denied Actions
-
-```yaml
-on_denied:
-  close_issue: true
-  comment: "Denied by {{denier}}."
-```
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `close_issue` | bool | `false` | Close the issue after denial |
-| `comment` | string | - | Comment to post |
-
-### On Closed Actions
-
-```yaml
-on_closed:
-  delete_tag: true
-  comment: "Deployment cancelled. Tag {{tag}} deleted."
-```
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `delete_tag` | bool | `false` | Delete the associated tag |
-| `comment` | string | - | Comment to post |
-
-## Tagging Configuration
-
-Control how tags are created per workflow:
-
-```yaml
-on_approved:
-  tagging:
-    enabled: true
-    start_version: "0.1.0"      # No 'v' prefix, start at 0.1.0
-    auto_increment: patch        # Auto-bump: 0.1.0 -> 0.1.1
-    env_prefix: "dev-"           # Creates: dev-0.1.0
-```
-
-| Option | Description |
-|--------|-------------|
-| `enabled` | Enable tag creation |
-| `start_version` | Starting version and format (e.g., "v1.0.0" or "1.0.0") |
-| `prefix` | Version prefix (inferred from `start_version` if not set) |
-| `auto_increment` | Auto-bump: `major`, `minor`, `patch`, or omit for manual |
-| `env_prefix` | Environment prefix (e.g., "dev-" creates "dev-v1.0.0") |
-
-## Custom Issue Templates
-
-Use Go templates to customize the issue body.
-
-**Available variables:**
+`issue.body`, or a file named in `issue.body_file` relative to `.github`, is a [Go template](https://pkg.go.dev/text/template). There is an [example](../examples/templates/deployment-promotion.md).
 
 | Variable | Description |
 |----------|-------------|
-| `{{.Title}}` | Issue title |
-| `{{.Description}}` | Workflow description |
-| `{{.Version}}` | Semver version |
-| `{{.Requestor}}` | GitHub username who requested |
-| `{{.Environment}}` | Environment name |
-| `{{.RunURL}}` | Link to workflow run |
-| `{{.RepoURL}}` | Repository URL |
-| `{{.CommitSHA}}` | Full commit SHA |
-| `{{.CommitURL}}` | Link to commit |
-| `{{.Branch}}` | Branch name |
-| `{{.GroupsTable}}` | Pre-rendered approval status table |
-| `{{.Timestamp}}` | Request timestamp |
-| `{{.PreviousVersion}}` | Previous version/tag |
-| `{{.CommitsCount}}` | Number of commits in this release |
-| `{{.HasJiraIssues}}` | Boolean - whether Jira issues exist |
-| `{{.JiraIssues}}` | Array of Jira issue data |
-| `{{.JiraIssuesTable}}` | Pre-rendered Jira issues table |
-| `{{.PipelineTable}}` | Pre-rendered deployment pipeline table |
-| `{{.PipelineMermaid}}` | Pre-rendered Mermaid flowchart diagram |
-| `{{.Vars.key}}` | Custom variables |
+| `.Title`, `.Description`, `.Workflow` | From the config |
+| `.Version`, `.PreviousVersion`, `.Environment` | Can be empty |
+| `.Requestor` | User name, without `@` |
+| `.CommitSHA`, `.CommitURL`, `.Branch` | The commit being approved |
+| `.RepoURL`, `.RunURL` | Links |
+| `.GroupsTable` | Policies and progress, as a Markdown table |
+| `.Groups` | The same as a list, with `Name`, `Approvers`, `Required`, `Current`, `Satisfied`, `StatusEmoji` and `StatusText` |
+| `.EvidenceTable` | Attached [evidence](#evidence), as a Markdown table. Can be empty. |
+| `.ApprovalStatus` | `pending`, `approved`, `denied`, `expired` or `cancelled` |
+| `.SlashOnly` | Whether only slash commands count |
+| `.CreatedAt` | When the request was made |
 
-**Template functions:**
+Besides Go's own functions there are `upper`, `lower`, `title`, `slice`, `contains`, `replace`, `split`, `join` and `default`, for example `{{slice .CommitSHA 0 7}}` and `{{default "none" .Environment}}`.
 
-| Function | Example | Description |
-|----------|---------|-------------|
-| `slice` | `{{slice .CommitSHA 0 7}}` | Substring (short SHA) |
-| `title` | `{{.Environment \| title}}` | Title case |
-| `upper` | `{{.Version \| upper}}` | Uppercase |
-| `lower` | `{{.Version \| lower}}` | Lowercase |
-| `join` | `{{join .Groups ","}}` | Join array |
-| `contains` | `{{if contains .Branch "feature"}}` | Check substring |
-| `replace` | `{{replace .Version "v" ""}}` | Replace string |
-| `default` | `{{default "N/A" .Environment}}` | Default value |
+The issue is rendered again as votes come in, so don't edit it by hand: edits are lost.
 
-**Example template file** (`.github/templates/deploy.md`):
-
-```markdown
-## {{.Title}}
-
-### Release Information
-
-- **Version:** `{{.Version}}`
-- **Requested by:** @{{.Requestor}}
-{{- if .CommitSHA}}
-- **Commit:** [{{slice .CommitSHA 0 7}}]({{.CommitURL}})
-{{- end}}
-{{- if .CommitsCount}}
-- **Changes:** {{.CommitsCount}} commits since {{.PreviousVersion}}
-{{- end}}
-
-{{if .HasJiraIssues}}
-### Jira Issues
-
-{{.JiraIssuesTable}}
-{{end}}
-
-### Approval Status
-
-{{.GroupsTable}}
-
----
-
-**Approve:** Comment `approve` | **Deny:** Comment `deny`
-```
-
-## Semver Configuration
+## Versions
 
 ```yaml
 semver:
-  prefix: "v"              # Tag prefix (v1.2.3)
-  strategy: input          # Use version from input
-  validate: true           # Validate semver format
-  allow_prerelease: true   # Allow v1.0.0-beta.1
-  auto:                    # Label-based auto-increment
-    major_labels: [breaking, major]
-    minor_labels: [feature, minor]
-    patch_labels: [fix, patch, bug]
+  validate: true
+  allow_prerelease: true
 ```
 
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `prefix` | string | `"v"` | Tag prefix |
-| `strategy` | string | `"input"` | Version strategy: `"input"`, `"auto"` |
-| `validate` | bool | `false` | Validate semver format |
-| `allow_prerelease` | bool | `false` | Allow prerelease versions |
-| `auto` | object | - | Label-based auto-increment settings |
+| Key | Default | Description |
+|-----|---------|-------------|
+| `validate` | `false` | Reject versions that are not semantic versions |
+| `allow_prerelease` | `false` | When validating, accept versions such as `1.0.0-rc.1` |
 
-## Schema Validation
+Without `validate`, a version can also be a date or a commit, using letters, digits and `. _ + / -`.
 
-Validate your configuration using the JSON schema:
+## Shared config
+
+To keep policies out of reach of the repositories they apply to, put them in a central repository:
 
 ```yaml
-# .github/approvals.yml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/PlatformNerds/enterprise-approval-engine/main/schema.json
-
-version: 1
-
-policies:
-  # ... your config
+- uses: PlatformNerds/enterprise-approval-engine@v1
+  with:
+    action: process-comment
+    config_repo: my-org/.github
+    token: ${{ steps.app-token.outputs.token }}
+    state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 ```
 
-Or validate in CI:
+The action reads `<repository>_approvals.yml` from the root of the central repository's default branch, and then `approvals.yml`. Use the same `config_repo` in every workflow.
 
-```yaml
-- name: Validate Config
-  run: |
-    npm install -g ajv-cli
-    ajv validate -s schema.json -d .github/approvals.yml
-```
+`GITHUB_TOKEN` can only read other repositories if they are public, so a private config needs a [GitHub App token](TEAM_SUPPORT.md) with access to both repositories.
+
+If there is no config, or the token cannot read it, the action fails. With `config_local_fallback: true` it uses `config_path` from the default branch of this repository when the central repository is readable but has no config file. The repository can then set its own policy, so only use that while migrating.

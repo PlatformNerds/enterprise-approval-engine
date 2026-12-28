@@ -12,7 +12,8 @@ policies:
     min_approvals: 1
 
 workflows:
-  default:
+  production-deploy:
+    environment: production
     require:
       - policy: reviewers
     on_approved:

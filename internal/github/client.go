@@ -3,31 +3,34 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"time"
 
-	"github.com/google/go-github/v57/github"
-	"golang.org/x/oauth2"
+	"github.com/google/go-github/v94/github"
 )
 
 // Client wraps the GitHub API client with IssueOps-specific operations.
 type Client struct {
-	client      *github.Client
-	owner       string
-	repo        string
-	retryConfig RetryConfig
+	client *github.Client
+	owner  string
+	repo   string
 }
 
 // NewClient creates a new GitHub client from environment variables.
-func NewClient(ctx context.Context) (*Client, error) {
-	token := os.Getenv("GITHUB_TOKEN")
+// The action's explicit `token` input wins over an ambient GITHUB_TOKEN.
+func NewClient() (*Client, error) {
+	token := os.Getenv("INPUT_TOKEN")
 	if token == "" {
-		token = os.Getenv("INPUT_TOKEN")
+		token = os.Getenv("GITHUB_TOKEN")
 	}
 	if token == "" {
-		return nil, fmt.Errorf("GITHUB_TOKEN or INPUT_TOKEN environment variable is required")
+		return nil, fmt.Errorf("the token input (or GITHUB_TOKEN environment variable) is required")
 	}
 
 	repoFullName := os.Getenv("GITHUB_REPOSITORY")
@@ -35,118 +38,139 @@ func NewClient(ctx context.Context) (*Client, error) {
 		return nil, fmt.Errorf("GITHUB_REPOSITORY environment variable is required")
 	}
 
-	parts := strings.SplitN(repoFullName, "/", 2)
-	if len(parts) != 2 {
-		return nil, fmt.Errorf("invalid GITHUB_REPOSITORY format: %s", repoFullName)
+	owner, repo, err := splitRepo(repoFullName)
+	if err != nil {
+		return nil, fmt.Errorf("invalid GITHUB_REPOSITORY: %w", err)
 	}
-
-	return NewClientWithToken(ctx, token, parts[0], parts[1])
+	return NewClientWithToken(token, owner, repo)
 }
 
 // NewClientWithToken creates a new GitHub client with explicit parameters.
-func NewClientWithToken(ctx context.Context, token, owner, repo string) (*Client, error) {
-	return NewClientWithTokenAndRetry(ctx, token, owner, repo, DefaultRetryConfig())
+func NewClientWithToken(token, owner, repo string) (*Client, error) {
+	return NewClientWithTokenAndRetry(token, owner, repo, DefaultRetryConfig())
 }
 
 // NewClientWithTokenAndRetry creates a new GitHub client with explicit parameters and retry config.
-func NewClientWithTokenAndRetry(ctx context.Context, token, owner, repo string, retryConfig RetryConfig) (*Client, error) {
-	ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
-	baseTransport := oauth2.NewClient(ctx, ts).Transport
+func NewClientWithTokenAndRetry(token, owner, repo string, retryConfig RetryConfig) (*Client, error) {
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.ResponseHeaderTimeout = 30 * time.Second
 
-	// Wrap with retry transport for rate limit handling
-	retryTransport := newRetryTransport(baseTransport, retryConfig)
-	httpClient := &http.Client{Transport: retryTransport}
-
-	var ghClient *github.Client
-
-	// Support GitHub Enterprise Server
-	serverURL := os.Getenv("GITHUB_SERVER_URL")
-	apiURL := os.Getenv("GITHUB_API_URL")
-
-	if serverURL != "" && !strings.Contains(serverURL, "github.com") {
-		if apiURL == "" {
-			apiURL = serverURL + "/api/v3"
-		}
-		var err error
-		ghClient, err = github.NewClient(httpClient).WithEnterpriseURLs(apiURL, serverURL)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create enterprise client: %w", err)
-		}
-	} else {
-		ghClient = github.NewClient(httpClient)
+	opts := []github.ClientOptionsFunc{
+		github.WithTransport(newRetryTransport(base, retryConfig)),
+		github.WithAuthToken(token),
+		github.WithUserAgent("enterprise-approval-engine"),
 	}
 
-	return &Client{
-		client:      ghClient,
-		owner:       owner,
-		repo:        repo,
-		retryConfig: retryConfig,
-	}, nil
+	apiURL, serverURL, enterprise, err := enterpriseURLs(os.Getenv("GITHUB_SERVER_URL"), os.Getenv("GITHUB_API_URL"))
+	if err != nil {
+		return nil, err
+	}
+	if enterprise {
+		opts = append(opts, github.WithEnterpriseURLs(apiURL, serverURL))
+	}
+
+	gh, err := github.NewClient(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create GitHub client: %w", err)
+	}
+	return &Client{client: gh, owner: owner, repo: repo}, nil
+}
+
+// enterpriseURLs decides whether the runner belongs to a non-github.com server.
+// The host is compared exactly: github.company.com must never be treated as
+// github.com, or the enterprise token would be sent to the public API.
+func enterpriseURLs(serverURL, apiURL string) (api, server string, enterprise bool, err error) {
+	if serverURL == "" {
+		return "", "", false, nil
+	}
+	u, err := url.Parse(serverURL)
+	if err != nil || u.Hostname() == "" {
+		return "", "", false, fmt.Errorf("invalid GITHUB_SERVER_URL %q", serverURL)
+	}
+	if strings.EqualFold(u.Hostname(), "github.com") {
+		return "", "", false, nil
+	}
+	if apiURL == "" {
+		apiURL = strings.TrimSuffix(serverURL, "/") + "/api/v3"
+	}
+	return apiURL, serverURL, true, nil
 }
 
 // Owner returns the repository owner.
-func (c *Client) Owner() string {
-	return c.owner
-}
+func (c *Client) Owner() string { return c.owner }
 
 // Repo returns the repository name.
-func (c *Client) Repo() string {
-	return c.repo
+func (c *Client) Repo() string { return c.repo }
+
+// BaseURL returns the REST API base URL requests are sent to.
+func (c *Client) BaseURL() string { return c.client.BaseURL() }
+
+func hasStatus(err error, status int) bool {
+	var ghErr *github.ErrorResponse
+	return errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == status
 }
 
-// GitHubClient returns the underlying go-github client for advanced operations.
-func (c *Client) GitHubClient() *github.Client {
-	return c.client
+// IsNotFound returns true if the error is, or wraps, a 404 Not Found error.
+func IsNotFound(err error) bool { return hasStatus(err, http.StatusNotFound) }
+
+// IsForbidden returns true if the error is, or wraps, a 403 Forbidden error.
+func IsForbidden(err error) bool { return hasStatus(err, http.StatusForbidden) }
+
+// IsTransient reports whether an error may go away by itself: an outage, a
+// network problem or a rate limit, as opposed to a refusal.
+func IsTransient(err error) bool {
+	var answer *github.ErrorResponse
+	if errors.As(err, &answer) && answer.Response != nil {
+		return answer.Response.StatusCode >= 500 || answer.Response.StatusCode == http.StatusTooManyRequests
+	}
+	var limit *github.RateLimitError
+	var secondary *github.AbuseRateLimitError
+	var network *url.Error
+	return errors.As(err, &limit) || errors.As(err, &secondary) || errors.As(err, &network) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// IsNotFound returns true if the error is a 404 Not Found error.
-func IsNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	if ghErr, ok := err.(*github.ErrorResponse); ok {
-		return ghErr.Response.StatusCode == http.StatusNotFound
-	}
-	return false
-}
+// IsUnauthorized reports whether the token was not accepted at all.
+func IsUnauthorized(err error) bool { return hasStatus(err, http.StatusUnauthorized) }
 
-// IsForbidden returns true if the error is a 403 Forbidden error.
-func IsForbidden(err error) bool {
-	if err == nil {
-		return false
+// GetFileContentsFromRepo fetches a file from the default branch of any
+// repository given as "owner/repo" (used for external config).
+func (c *Client) GetFileContentsFromRepo(ctx context.Context, repoFullName, path string) ([]byte, error) {
+	owner, repo, err := splitRepo(repoFullName)
+	if err != nil {
+		return nil, err
 	}
-	if ghErr, ok := err.(*github.ErrorResponse); ok {
-		return ghErr.Response.StatusCode == http.StatusForbidden
-	}
-	return false
-}
-
-// GetFileContents fetches the contents of a file from a repository.
-func (c *Client) GetFileContents(ctx context.Context, owner, repo, path string) ([]byte, error) {
 	content, _, _, err := c.client.Repositories.GetContents(ctx, owner, repo, path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get file %s from %s/%s: %w", path, owner, repo, err)
+		return nil, fmt.Errorf("failed to get file %s from %s: %w", path, repoFullName, err)
 	}
-
 	if content == nil {
-		return nil, fmt.Errorf("file %s not found in %s/%s", path, owner, repo)
+		return nil, fmt.Errorf("%s in %s is a directory, not a file", path, repoFullName)
 	}
-
 	decoded, err := content.GetContent()
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode file content: %w", err)
+		return nil, fmt.Errorf("failed to decode %s from %s: %w", path, repoFullName, err)
 	}
-
 	return []byte(decoded), nil
 }
 
-// GetFileContentsFromRepo fetches file contents from any repo (for external config).
-// The repo parameter should be in "owner/repo" format.
-func (c *Client) GetFileContentsFromRepo(ctx context.Context, repoFullName, path string) ([]byte, error) {
-	parts := strings.SplitN(repoFullName, "/", 2)
-	if len(parts) != 2 {
-		return nil, fmt.Errorf("invalid repo format: %s (expected owner/repo)", repoFullName)
+// CheckRepoReadable returns an error unless the token can see the repository.
+// GitHub answers 404 both for "file missing" and "no access", so this is what
+// tells the two apart.
+func (c *Client) CheckRepoReadable(ctx context.Context, repoFullName string) error {
+	owner, repo, err := splitRepo(repoFullName)
+	if err != nil {
+		return err
 	}
+	if _, _, err := c.client.Repositories.Get(ctx, owner, repo); err != nil {
+		return fmt.Errorf("cannot read repository %s: %w", repoFullName, err)
+	}
+	return nil
+}
 
-	return c.GetFileContents(ctx, parts[0], parts[1], path)
+func splitRepo(fullName string) (owner, repo string, err error) {
+	owner, repo, ok := strings.Cut(fullName, "/")
+	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		return "", "", fmt.Errorf("invalid repository %q (expected owner/repo)", fullName)
+	}
+	return owner, repo, nil
 }

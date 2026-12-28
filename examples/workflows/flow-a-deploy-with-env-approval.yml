@@ -1,105 +1,96 @@
-# Flow A: Deploy with Environment Required Reviewers + IssueOps
+# PLAN: in a private repository, Flow A needs GitHub Enterprise. Other plans have
+# required reviewers only in public repositories; use Flow B there.
 #
-# This workflow demonstrates how to combine GitHub's native environment
-# protection (Required Reviewers) with IssueOps approval.
+# Flow A, step 1 of 2: request approval and wait at a protected environment.
 #
-# Prerequisites:
-# 1. Create a GitHub Environment named "production" with Required Reviewers
-# 2. Create a PAT for one of the Required Reviewers with `repo` scope
-# 3. Store the PAT as REVIEWER_PAT secret
+# The deploy job waits for the environment's required reviewers. Approving the
+# issue also approves the environment, through flow-a-handle-approvals.yml, and
+# denying or closing it rejects the environment, which ends this run.
 #
-# Flow:
-# 1. User triggers this workflow
-# 2. Creates approval issue AND starts deploy job
-# 3. Deploy job WAITS at environment protection
-# 4. User comments "approve" on the issue
-# 5. handle-approval workflow approves BOTH IssueOps AND GitHub environment
-# 6. Deploy job proceeds with secrets
+# Set up the staging and production environments with required reviewers, limit
+# their deployment branches to the default branch, and add APPROVAL_SIGNING_KEY to
+# them as well as to approval-engine. approvals.yml needs
+# workflows named staging-deploy and production-deploy, each bound to its
+# environment with `environment:`.
 #
-# Limitation: 30-day max wait (GitHub's environment protection limit)
-
-name: "Flow A: Deploy with Environment Approval"
+# If nobody decides, GitHub fails the waiting job after 30 days.
+name: "Flow A: Deploy"
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to deploy (e.g., v1.2.0)'
+        description: Version to approve, for example v1.2.0
         required: true
         type: string
       environment:
-        description: 'Target environment'
+        description: Target environment
         required: true
         type: choice
-        options:
-          - staging
-          - production
+        options: [staging, production]
 
-permissions:
-  contents: write
-  issues: write
+permissions: {}
 
 jobs:
-  # Job 1: Create the approval issue and store run_id
-  request-approval:
+  request:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read # only for track_prs
     outputs:
-      issue_number: ${{ steps.approval.outputs.issue_number }}
-      issue_url: ${{ steps.approval.outputs.issue_url }}
+      issue_number: ${{ steps.request.outputs.issue_number }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Request Approval
+      - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
-        id: approval
         with:
           action: request
           workflow: ${{ inputs.environment }}-deploy
           version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # Store the current run_id in issue metadata
-          # This allows process-comment to approve the environment deployment
+          environment: ${{ inputs.environment }}
           track_pending_run: true
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
-      - name: Summary
-        run: |
-          echo "## Approval Request Created" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue:** #${{ steps.approval.outputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **URL:** ${{ steps.approval.outputs.issue_url }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Pending Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "The deploy job is waiting for environment approval." >> $GITHUB_STEP_SUMMARY
-          echo "Comment \`approve\` on the issue to proceed." >> $GITHUB_STEP_SUMMARY
-
-  # Job 2: Deploy - will WAIT at the environment protection
   deploy:
-    needs: request-approval
+    needs: request
     runs-on: ubuntu-latest
-    # This environment has Required Reviewers configured
-    # The job will pause here until approved via:
-    # 1. GitHub UI, OR
-    # 2. API call from handle-approval workflow
     environment: ${{ inputs.environment }}
+    # Requests that are waiting may hold up others for the same environment.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      queue: max
+    permissions:
+      contents: read
+      issues: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A reviewer can also approve the environment directly on GitHub. This
+      # makes sure the issue was approved too.
+      - name: Verify the approval
+        uses: PlatformNerds/enterprise-approval-engine@v1
+        with:
+          action: check
+          issue_number: ${{ needs.request.outputs.issue_number }}
+          version: ${{ inputs.version }}
+          environment: ${{ inputs.environment }}
+          require_approved: true
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
       - name: Deploy
         env:
           VERSION: ${{ inputs.version }}
           ENVIRONMENT: ${{ inputs.environment }}
-          # These secrets are only available after environment approval
-          # PROD_API_KEY: ${{ secrets.PROD_API_KEY }}
         run: |
-          echo "Deploying version ${VERSION} to ${ENVIRONMENT}"
-          echo "Environment secrets are now available!"
-          # Your actual deployment commands here
-          # e.g., kubectl apply, terraform apply, etc.
-
-      - name: Deployment Summary
-        run: |
-          echo "## Deployment Complete" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Version:** ${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Approval Issue:** #${{ needs.request-approval.outputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
+          echo "Deploying ${VERSION} to ${ENVIRONMENT}"
+          # Your deployment commands

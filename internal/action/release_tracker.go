@@ -6,268 +6,185 @@ import (
 
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/config"
 	"github.com/PlatformNerds/enterprise-approval-engine/internal/github"
+	"github.com/PlatformNerds/enterprise-approval-engine/internal/semver"
 )
 
-// ReleaseTracker fetches release candidates based on the configured strategy.
-type ReleaseTracker struct {
+// maxListed caps the pull requests and commits kept in an issue. More would not
+// fit in the body.
+const maxListed = 50
+
+// releaseTracker finds and manages the contents of a release according to the
+// configured strategy.
+type releaseTracker struct {
 	client   *github.Client
 	strategy config.ReleaseStrategyConfig
 	version  string
+	commit   string // the commit that is approved
 }
 
-// ReleaseContents holds the PRs and commits for a release.
-type ReleaseContents struct {
-	PRs     []github.PullRequest
-	Commits []github.Commit
-	// Metadata about how the release was identified
-	StrategyType config.ReleaseStrategyType
-	Identifier   string // branch name, label, milestone title, or tag range
+// tagPrefixes returns what may go before the version in the tags of a workflow.
+func tagPrefixes(w *config.Workflow) []string {
+	if prefix := w.OnApproved.Tagging.TagPrefix(); w.CreatesTag() && prefix != "v" && prefix != "" {
+		return []string{prefix}
+	}
+	return []string{"v", ""}
 }
 
-// NewReleaseTracker creates a new release tracker.
-func NewReleaseTracker(client *github.Client, strategy config.ReleaseStrategyConfig, version string) *ReleaseTracker {
-	return &ReleaseTracker{
-		client:   client,
-		strategy: strategy,
-		version:  version,
-	}
-}
-
-// GetReleaseContents fetches the PRs and commits for the release based on strategy.
-func (r *ReleaseTracker) GetReleaseContents(ctx context.Context, previousTag string) (*ReleaseContents, error) {
-	switch r.strategy.GetType() {
-	case config.StrategyBranch:
-		return r.getByBranch(ctx)
-	case config.StrategyLabel:
-		return r.getByLabel(ctx)
-	case config.StrategyMilestone:
-		return r.getByMilestone(ctx)
-	case config.StrategyTag:
-		fallthrough
-	default:
-		return r.getByTag(ctx, previousTag)
-	}
-}
-
-// getByTag fetches release contents between two tags (default behavior).
-func (r *ReleaseTracker) getByTag(ctx context.Context, previousTag string) (*ReleaseContents, error) {
-	contents := &ReleaseContents{
-		StrategyType: config.StrategyTag,
-		Identifier:   fmt.Sprintf("%s...%s", previousTag, r.version),
-	}
-
-	if previousTag == "" {
-		return contents, nil
-	}
-
-	// Get PRs between tags
-	prs, err := r.client.GetMergedPRsBetween(ctx, previousTag, "HEAD")
-	if err != nil {
-		// Don't fail on PR fetch errors - may be permissions
-		prs = nil
-	}
-	contents.PRs = prs
-
-	// Get commits between tags
-	commits, err := r.client.CompareCommits(ctx, previousTag, "HEAD")
-	if err != nil {
-		commits = nil
-	}
-	contents.Commits = commits
-
-	return contents, nil
-}
-
-// getByBranch fetches release contents from a release branch.
-func (r *ReleaseTracker) getByBranch(ctx context.Context) (*ReleaseContents, error) {
-	branchName := r.strategy.FormatBranchName(r.version)
-	baseBranch := r.strategy.GetBaseBranch()
-
-	contents := &ReleaseContents{
-		StrategyType: config.StrategyBranch,
-		Identifier:   branchName,
-	}
-
-	// Check if branch exists
-	branch, err := r.client.GetBranch(ctx, branchName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check branch %q: %w", branchName, err)
-	}
-	if branch == nil {
-		// Branch doesn't exist yet - that's OK, it might be created later
-		return contents, nil
-	}
-
-	// Get PRs merged to the release branch
-	prs, err := r.client.GetPRsMergedToBranch(ctx, branchName)
-	if err != nil {
-		// Don't fail on PR fetch errors
-		prs = nil
-	}
-	contents.PRs = prs
-
-	// Get commits between base and release branch
-	commits, err := r.client.GetCommitsBetweenBranches(ctx, baseBranch, branchName)
-	if err != nil {
-		commits = nil
-	}
-	contents.Commits = commits
-
-	return contents, nil
-}
-
-// getByLabel fetches release contents by PR label.
-func (r *ReleaseTracker) getByLabel(ctx context.Context) (*ReleaseContents, error) {
-	labelName := r.strategy.FormatLabelName(r.version)
-
-	contents := &ReleaseContents{
-		StrategyType: config.StrategyLabel,
-		Identifier:   labelName,
-	}
-
-	// Get PRs with the release label
-	prs, err := r.client.GetPRsByLabel(ctx, labelName)
-	if err != nil {
-		// Don't fail on PR fetch errors
-		return contents, nil
-	}
-	contents.PRs = prs
-
-	// For commits, we'd need to aggregate from all the PRs
-	// This is more complex, so we'll just use the PR list for now
-	// The commit information is available via the PR merge commits
-
-	return contents, nil
-}
-
-// getByMilestone fetches release contents by milestone.
-func (r *ReleaseTracker) getByMilestone(ctx context.Context) (*ReleaseContents, error) {
-	milestoneName := r.strategy.FormatMilestoneName(r.version)
-
-	contents := &ReleaseContents{
-		StrategyType: config.StrategyMilestone,
-		Identifier:   milestoneName,
-	}
-
-	// Find the milestone
-	milestone, err := r.client.GetMilestoneByTitle(ctx, milestoneName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to find milestone %q: %w", milestoneName, err)
-	}
-	if milestone == nil {
-		// Milestone doesn't exist yet
-		return contents, nil
-	}
-
-	// Get PRs in the milestone
-	prs, err := r.client.GetPRsByMilestone(ctx, milestone.Number)
-	if err != nil {
-		// Don't fail on PR fetch errors
-		return contents, nil
-	}
-	contents.PRs = prs
-
-	return contents, nil
-}
-
-// CreateNextReleaseArtifact creates the artifact for the next release version.
-// This is called when the final stage (prod) is approved.
-func (r *ReleaseTracker) CreateNextReleaseArtifact(ctx context.Context, nextVersion string) error {
-	switch r.strategy.GetType() {
-	case config.StrategyBranch:
-		return r.createNextBranch(ctx, nextVersion)
-	case config.StrategyLabel:
-		return r.createNextLabel(ctx, nextVersion)
-	case config.StrategyMilestone:
-		return r.createNextMilestone(ctx, nextVersion)
-	case config.StrategyTag:
-		// Tags are created by the pipeline itself, nothing to do here
-		return nil
-	default:
+// addReleaseContents records what the release contains, as far as the pipeline
+// is configured to show it. Failures are returned: an empty list would tell
+// approvers that nothing changed.
+func (h *Handler) addReleaseContents(ctx context.Context, s *IssueState, w *config.Workflow) error {
+	p := w.Pipeline
+	if !p.TrackPRs && !p.TrackCommits {
 		return nil
 	}
-}
+	t := releaseTracker{client: h.client, strategy: p.ReleaseStrategy, version: s.Version, commit: s.CommitSHA}
+	var prs []github.PullRequest
+	var commits []github.Commit
+	var err error
 
-// createNextBranch creates a new release branch for the next version.
-func (r *ReleaseTracker) createNextBranch(ctx context.Context, nextVersion string) error {
-	branchName := r.strategy.FormatBranchName(nextVersion)
-	baseBranch := r.strategy.GetBaseBranch()
-
-	// Check if branch already exists
-	existing, err := r.client.GetBranch(ctx, branchName)
-	if err != nil {
-		return fmt.Errorf("failed to check existing branch: %w", err)
-	}
-	if existing != nil {
-		return nil // Branch already exists
-	}
-
-	_, err = r.client.CreateBranch(ctx, branchName, baseBranch)
-	if err != nil {
-		return fmt.Errorf("failed to create release branch %q: %w", branchName, err)
-	}
-
-	return nil
-}
-
-// createNextLabel creates a new release label for the next version.
-func (r *ReleaseTracker) createNextLabel(ctx context.Context, nextVersion string) error {
-	labelName := r.strategy.FormatLabelName(nextVersion)
-
-	// Create the label (will be no-op if exists)
-	err := r.client.CreateLabel(ctx, labelName, "0e8a16", fmt.Sprintf("Release %s", nextVersion))
-	if err != nil {
-		return fmt.Errorf("failed to create release label %q: %w", labelName, err)
-	}
-
-	return nil
-}
-
-// createNextMilestone creates a new milestone for the next version.
-func (r *ReleaseTracker) createNextMilestone(ctx context.Context, nextVersion string) error {
-	milestoneName := r.strategy.FormatMilestoneName(nextVersion)
-
-	// Check if milestone already exists
-	existing, err := r.client.GetMilestoneByTitle(ctx, milestoneName)
-	if err != nil {
-		return fmt.Errorf("failed to check existing milestone: %w", err)
-	}
-	if existing != nil {
-		return nil // Milestone already exists
-	}
-
-	_, err = r.client.CreateMilestone(ctx, milestoneName, fmt.Sprintf("Release %s", nextVersion))
-	if err != nil {
-		return fmt.Errorf("failed to create milestone %q: %w", milestoneName, err)
-	}
-
-	return nil
-}
-
-// CleanupCurrentRelease handles cleanup after a successful release.
-// This includes closing milestones, removing labels, or deleting branches as configured.
-func (r *ReleaseTracker) CleanupCurrentRelease(ctx context.Context, prs []github.PullRequest) error {
-	switch r.strategy.GetType() {
+	switch p.ReleaseStrategy.GetType() {
 	case config.StrategyBranch:
-		if r.strategy.Branch.DeleteAfterRelease {
-			branchName := r.strategy.FormatBranchName(r.version)
-			return r.client.DeleteBranch(ctx, branchName)
+		prs, commits, err = t.byBranch(ctx)
+	case config.StrategyLabel:
+		prs, err = h.client.GetPRsByLabel(ctx, p.ReleaseStrategy.FormatLabelName(s.Version))
+	case config.StrategyMilestone:
+		var milestone int
+		milestone, err = h.client.FindMilestone(ctx, p.ReleaseStrategy.FormatMilestoneName(s.Version))
+		if err == nil && milestone == 0 {
+			err = fmt.Errorf("milestone %q does not exist", p.ReleaseStrategy.FormatMilestoneName(s.Version))
+		}
+		if err == nil {
+			prs, err = h.client.GetPRsByMilestone(ctx, milestone)
+		}
+	default:
+		s.PreviousTag, err = h.client.GetPreviousTag(ctx, w.OnApproved.Tagging.Number(s.Version), tagPrefixes(w)...)
+		if err == nil && s.PreviousTag != "" {
+			commits, err = h.client.CompareCommits(ctx, s.PreviousTag, s.CommitSHA)
+		}
+		if err == nil && p.TrackPRs {
+			prs, err = h.client.PullRequestsFromCommits(ctx, commits)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("failed to list the release contents (track_prs needs pull-requests: read, track_commits needs contents: read): %w", err)
+	}
+
+	if p.TrackPRs {
+		shown := prs[:min(len(prs), maxListed)]
+		s.OmittedPRs = len(prs) - len(shown)
+		for _, pr := range shown {
+			s.PRs = append(s.PRs, PRInfo{Number: pr.Number, Title: firstLine(pr.Title, 120), Author: pr.Author})
+		}
+	}
+	if p.TrackCommits {
+		// Comparisons list the oldest first; the newest are the ones to keep.
+		shown := commits[max(0, len(commits)-maxListed):]
+		s.OmittedCommits = len(commits) - len(shown)
+		for _, c := range shown {
+			s.Commits = append(s.Commits, CommitInfo{SHA: c.SHA, Message: firstLine(c.Message, 100)})
+		}
+	}
+	return nil
+}
+
+func (t releaseTracker) byBranch(ctx context.Context) ([]github.PullRequest, []github.Commit, error) {
+	branch := t.strategy.FormatBranchName(t.version)
+	prs, err := t.client.GetPRsMergedToBranch(ctx, branch)
+	if err != nil {
+		return nil, nil, err
+	}
+	commits, err := t.client.CompareCommits(ctx, t.strategy.GetBaseBranch(), t.commit)
+	return prs, commits, err
+}
+
+// cleanup tidies up after a finished release, as configured.
+func (t releaseTracker) cleanup(ctx context.Context) error {
+	switch t.strategy.GetType() {
+	case config.StrategyBranch:
+		if t.strategy.Branch.DeleteAfterRelease {
+			branch := t.strategy.FormatBranchName(t.version)
+			head, err := t.client.BranchHead(ctx, branch)
+			if err != nil {
+				return err
+			}
+			if head != "" && head != t.commit {
+				Warn("branch %s has commits that were not released, so it was not deleted", branch)
+				return nil
+			}
+			return t.client.DeleteBranch(ctx, branch)
 		}
 	case config.StrategyLabel:
-		if r.strategy.Label.RemoveAfterRelease {
-			labelName := r.strategy.FormatLabelName(r.version)
+		if t.strategy.Label.RemoveAfterRelease {
+			label := t.strategy.FormatLabelName(t.version)
+			prs, err := t.client.GetPRsByLabel(ctx, label)
+			if err != nil {
+				return err
+			}
 			for _, pr := range prs {
-				_ = r.client.RemoveLabelFromPR(ctx, pr.Number, labelName)
+				if err := t.client.RemoveLabelFromPR(ctx, pr.Number, label); err != nil {
+					return err
+				}
 			}
 		}
 	case config.StrategyMilestone:
-		if r.strategy.Milestone.CloseAfterRelease {
-			milestoneName := r.strategy.FormatMilestoneName(r.version)
-			milestone, err := r.client.GetMilestoneByTitle(ctx, milestoneName)
-			if err == nil && milestone != nil {
-				return r.client.CloseMilestone(ctx, milestone.Number)
+		if t.strategy.Milestone.CloseAfterRelease {
+			milestone, err := t.client.FindMilestone(ctx, t.strategy.FormatMilestoneName(t.version))
+			if err != nil || milestone == 0 {
+				return err
 			}
+			return t.client.CloseMilestone(ctx, milestone)
 		}
 	}
 	return nil
+}
+
+// createNext creates the branch, label or milestone for the next release and
+// returns a comment announcing it. It does nothing for the tag strategy.
+func (t releaseTracker) createNext(ctx context.Context) (string, error) {
+	if !t.strategy.IsAutoCreateEnabled() || t.strategy.GetType() == config.StrategyTag {
+		return "", nil
+	}
+	next, err := semver.NextVersion(t.version, t.strategy.GetNextVersionStrategy())
+	if err != nil {
+		return "", fmt.Errorf("cannot work out the version after %q: %w", t.version, err)
+	}
+
+	var what string
+	switch t.strategy.GetType() {
+	case config.StrategyBranch:
+		name := t.strategy.FormatBranchName(next)
+		what = "branch `" + name + "`"
+		head, err := t.client.BranchHead(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if head == "" {
+			if err := t.client.CreateBranch(ctx, name, t.strategy.GetBaseBranch()); err != nil {
+				return "", err
+			}
+		}
+	case config.StrategyLabel:
+		name := t.strategy.FormatLabelName(next)
+		what = "label `" + name + "`"
+		if err := t.client.CreateLabel(ctx, name, "0e8a16", "Release "+next); err != nil {
+			return "", err
+		}
+	case config.StrategyMilestone:
+		name := t.strategy.FormatMilestoneName(next)
+		what = "milestone `" + name + "`"
+		number, err := t.client.FindMilestone(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if number == 0 {
+			if err := t.client.CreateMilestone(ctx, name, "Release "+next); err != nil {
+				return "", err
+			}
+		}
+	}
+	if c := t.strategy.AutoCreate.Comment; c != "" {
+		return expandVars(c, map[string]string{"version": next}), nil
+	}
+	return fmt.Sprintf("🚀 **Next release prepared:** %s (%s)", next, what), nil
 }

@@ -1,50 +1,37 @@
-# GoReleaser configuration for IssueOps Approvals
-# https://goreleaser.com
-
+# Builds the archives and the GitHub release. The container image is built by
+# .github/workflows/release.yml: GoReleaser's Docker context has the finished
+# binaries but not the source that the Dockerfile compiles.
 version: 2
 
-before:
-  hooks:
-    - go mod tidy
-    - go generate ./...
+project_name: enterprise-approval-engine
 
 builds:
-  - id: action
-    main: ./cmd/action
-    binary: issueops-approvals
+  - main: ./cmd/action
+    binary: enterprise-approval-engine
     env:
       - CGO_ENABLED=0
-    goos:
-      - linux
-      - darwin
-      - windows
-    goarch:
-      - amd64
-      - arm64
+    flags:
+      - -trimpath
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
     ldflags:
       - -s -w
-      - -X main.version={{.Version}}
-      - -X main.commit={{.Commit}}
-      - -X main.date={{.Date}}
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .FullCommit }}
+      - -X main.date={{ .CommitDate }}
+    mod_timestamp: '{{ .CommitTimestamp }}'
 
 archives:
-  - id: default
-    format: tar.gz
-    name_template: >-
-      {{ .ProjectName }}_
-      {{- title .Os }}_
-      {{- if eq .Arch "amd64" }}x86_64
-      {{- else if eq .Arch "386" }}i386
-      {{- else }}{{ .Arch }}{{ end }}
+  - formats: [tar.gz]
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
 
 checksum:
-  name_template: 'checksums.txt'
+  name_template: checksums.txt
 
-snapshot:
-  version_template: "{{ incpatch .Version }}-next"
+release:
+  prerelease: auto
 
 changelog:
   sort: asc
@@ -56,17 +43,3 @@ changelog:
       - '^chore:'
       - Merge pull request
       - Merge branch
-
-# Docker image for GitHub Action
-dockers:
-  - image_templates:
-      - "ghcr.io/platformnerds/enterprise-approval-engine:{{ .Tag }}"
-      - "ghcr.io/platformnerds/enterprise-approval-engine:latest"
-    dockerfile: Dockerfile
-    build_flag_templates:
-      - "--pull"
-      - "--label=org.opencontainers.image.created={{.Date}}"
-      - "--label=org.opencontainers.image.title={{.ProjectName}}"
-      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-      - "--label=org.opencontainers.image.version={{.Version}}"
-      - "--platform=linux/amd64"

@@ -33,8 +33,6 @@ workflows:
   # Progressive pipeline with sub-issues for approvals
   deploy-with-sub-issues:
     description: "Deploy through all environments using sub-issues (dev -> qa -> stage -> prod)"
-    require:
-      - policy: dev-team
 
     # Use sub-issues for approvals - each stage gets its own issue
     approval_mode: sub_issues
@@ -45,9 +43,8 @@ workflows:
         - needs-review
       auto_close_remaining: true  # Close other sub-issues if one is denied
       protection:
-        only_assignee_can_close: true   # Only assigned approvers can close
-        require_approval_comment: false  # Just close to approve
-        prevent_parent_close: true       # Parent can't close until all sub-issues done
+        require_approval_comment: true  # An approve comment is needed, not just closing
+        prevent_parent_close: true      # Parent can't close until all sub-issues done
 
     # Enhanced comments UX (for any fallback to comments)
     comment_settings:
@@ -91,8 +88,6 @@ workflows:
   # Progressive pipeline with comments (original)
   deploy:
     description: "Deploy through all environments (dev -> qa -> stage -> prod)"
-    require:
-      - policy: dev-team
     pipeline:
       track_prs: true
       track_commits: true
@@ -167,7 +162,5 @@ workflows:
       close_issue: true
 
 semver:
-  prefix: "v"
-  strategy: input
   validate: true
   allow_prerelease: true

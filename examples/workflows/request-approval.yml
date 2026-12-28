@@ -1,49 +1,48 @@
-# Request Deployment Approval
-# This workflow creates an approval request issue when manually triggered
-
-name: Request Deployment Approval
+# Requests approval for a commit. handle-approvals.yml processes the votes.
+#
+# Run it from the default branch. To release another branch, enter it as the ref.
+name: Request Approval
 
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: 'Target environment'
-        required: true
-        type: choice
-        options:
-          - dev
-          - qa
-          - staging
-          - production
       version:
-        description: 'Version to deploy (e.g., v1.2.3)'
+        description: Version to approve, for example v1.2.0
+        required: true
+        type: string
+      ref:
+        description: Branch, tag or full commit SHA to approve (default is the newest commit)
         required: false
         type: string
 
-jobs:
-  request-approval:
-    runs-on: ubuntu-latest
-    outputs:
-      issue_number: ${{ steps.request.outputs.issue_number }}
-      issue_url: ${{ steps.request.outputs.issue_url }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+permissions: {}
 
-      - name: Request Approval
-        id: request
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The signing key is a secret of this environment, which only accepts the
+    # default branch. A repository secret works too, but everyone with write
+    # access can read it. See docs/PRIVATE_REPOSITORIES.md.
+    environment:
+      name: approval-engine
+      deployment: false
+    permissions:
+      contents: read # the policy and the commit
+      issues: write
+      pull-requests: read # only for track_prs
+    steps:
+      - id: request
         uses: PlatformNerds/enterprise-approval-engine@v1
         with:
           action: request
-          workflow: ${{ inputs.environment }}-deploy
+          workflow: production-deploy
           version: ${{ inputs.version }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ inputs.ref }}
+          token: ${{ github.token }}
+          state_signing_key: ${{ secrets.APPROVAL_SIGNING_KEY }}
 
-      - name: Output Result
-        run: |
-          echo "## Approval Request Created" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue:** #${{ steps.request.outputs.issue_number }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **URL:** ${{ steps.request.outputs.issue_url }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Waiting for approval..." >> $GITHUB_STEP_SUMMARY
+      - name: Summarize
+        env:
+          URL: ${{ steps.request.outputs.issue_url }}
+        run: echo "Approval requested in ${URL}" >> "$GITHUB_STEP_SUMMARY"

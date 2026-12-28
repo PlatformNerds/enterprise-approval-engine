@@ -2,7 +2,7 @@
 # This example shows:
 # - Custom issue body templates (inline and file-based)
 # - Per-environment tagging with auto-increment
-# - Tag deletion on issue close
+# - Tag deletion when a request is cancelled
 # - Multiple approval groups with OR logic
 
 version: 1
@@ -45,11 +45,10 @@ policies:
 
 # Workflow definitions
 workflows:
-  # Development environment - auto-approve, simple tagging
+  # Development environment - one approval, simple tagging
   dev-deploy:
     description: "Development deployment"
-    trigger:
-      environment: dev
+    environment: dev
     require:
       - policy: dev-team
     issue:
@@ -66,14 +65,13 @@ workflows:
       close_issue: true
       comment: "✅ Deployed to dev! Tag: {{version}}"
     on_closed:
-      delete_tag: true  # Delete dev tags when issue is closed
+      delete_tag: true  # Delete the tag if the request is closed before approval
       comment: "🗑️ Dev deployment cancelled. Tag {{tag}} deleted."
 
   # QA environment
   qa-deploy:
     description: "QA deployment requires dev team approval"
-    trigger:
-      environment: qa
+    environment: qa
     require:
       - policy: dev-team
     issue:
@@ -94,8 +92,7 @@ workflows:
   # Staging environment
   staging-deploy:
     description: "Staging deployment requires platform team approval"
-    trigger:
-      environment: staging
+    environment: staging
     require:
       - policy: platform-team
       - policy: dev-team
@@ -118,8 +115,7 @@ workflows:
   # Production environment - custom template, strict approval
   production-deploy:
     description: "Production deployment requires platform AND security approval"
-    trigger:
-      environment: production
+    environment: production
     require:
       - policy: production-gate  # Uses advanced AND logic
     issue:
@@ -141,7 +137,7 @@ workflows:
         ## ✅ Production Deployment Approved
 
         **Version:** {{version}}
-        **Approved by:** {{satisfied_group}}
+        **Approved by:** {{approvers}} ({{satisfied_group}})
 
         The deployment will begin shortly.
     on_denied:
@@ -156,9 +152,6 @@ workflows:
       delete_tag: false  # NEVER delete production tags
       comment: "Production deployment request closed."
 
-# Semver configuration
 semver:
-  prefix: "v"
-  strategy: input
   validate: true
   allow_prerelease: true
